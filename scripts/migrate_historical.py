@@ -63,6 +63,18 @@ GRIDWATCH_COL_MAP = {
 IESO_FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"]
 
 
+def _to_eastern_naive(idx: pd.Index) -> pd.Index:
+    """Parse offset-bearing timestamps → naive America/Toronto wall clock (ISO 8601).
+
+    Historical tables store the Eastern wall clock; staging localizes it. Fall-back
+    hours collapse to one row because the wall-clock string is the dedup key.
+    """
+    return (
+        pd.to_datetime(idx, utc=True).tz_convert("America/Toronto")
+        .tz_localize(None).strftime("%Y-%m-%dT%H:%M:%S")
+    )
+
+
 def _fetch_csv(url: str) -> pd.DataFrame | None:
     try:
         r = requests.get(url, timeout=60)
@@ -138,14 +150,16 @@ def migrate_gridwatch(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> 
             return
 
     df.index.name = "timestamp"
-    df.index = pd.to_datetime(df.index, utc=True).tz_localize(None).strftime("%Y-%m-%dT%H:%M:%S")
+    df.index = _to_eastern_naive(df.index)
     df = df.rename(columns=GRIDWATCH_COL_MAP)
     keep = [c for c in df.columns if c in GRIDWATCH_COL_MAP.values()]
     df = df[keep].reset_index().drop_duplicates(subset=["timestamp"])
 
     con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    # Historical tables are a full snapshot: rebuild so re-runs correct earlier loads.
+    con.execute("DROP TABLE IF EXISTS raw.gridwatch_readings_historical")
     con.execute("""
-        CREATE TABLE IF NOT EXISTS raw.gridwatch_readings_historical AS
+        CREATE TABLE raw.gridwatch_readings_historical AS
         SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM df WHERE 1=0
     """)
     con.execute("""
@@ -160,6 +174,11 @@ def migrate_gridwatch(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> 
 
 def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
     mapping = get_plant_fuel_mapping()
+    if not mapping:
+        # ieso.ca is blocked from some IPs; name inference alone would silently
+        # degrade (and, below, replace) good history.
+        print("  Skipping IESO — plant→fuel mapping unavailable", file=sys.stderr)
+        return
     rows: list[dict] = []
 
     for year in IESO_YEARS:
@@ -175,7 +194,7 @@ def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
             if df is None:
                 continue
 
-        df.index = pd.to_datetime(df.index, utc=True).strftime("%Y-%m-%dT%H:%M:%S")
+        df.index = _to_eastern_naive(df.index)
         df.columns = df.columns.str.strip()
         gen_cols = [c for c in df.columns if c.upper() != "TOTAL"]
 
@@ -198,8 +217,10 @@ def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
 
     result = pd.DataFrame(rows).drop_duplicates(subset=["timestamp"])
     con.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    # Historical tables are a full snapshot: rebuild so re-runs correct earlier loads.
+    con.execute("DROP TABLE IF EXISTS raw.ieso_generation_historical")
     con.execute("""
-        CREATE TABLE IF NOT EXISTS raw.ieso_generation_historical AS
+        CREATE TABLE raw.ieso_generation_historical AS
         SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM result WHERE 1=0
     """)
     con.execute("""

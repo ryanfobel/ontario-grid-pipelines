@@ -19,7 +19,7 @@ where false
 with combined as (
     {% if has_hist %}
     select
-        timestamp::timestamptz              as ts,
+        (timestamp::timestamp at time zone 'America/Toronto') as ts,
         imports_mw::double                  as imports_mw,
         exports_mw::double                  as exports_mw,
         net_import_exports_mw::double       as net_import_exports_mw,

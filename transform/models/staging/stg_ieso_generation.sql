@@ -14,7 +14,7 @@ where false
 with combined as (
     {% if has_hist %}
     select
-        timestamp::timestamptz          as ts,
+        (timestamp::timestamp at time zone 'America/Toronto') as ts,
         coalesce(nuclear, 0)::double    as nuclear_mw,
         coalesce(gas, 0)::double        as gas_mw,
         coalesce(hydro, 0)::double      as hydro_mw,

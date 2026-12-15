@@ -11,10 +11,10 @@ from pipelines.gridwatch.source import (
 
 class TestTimestampParsing:
     @pytest.mark.parametrize("raw,expected", [
-        ("Thu Oct 14, 8 AM - 9 AM",  "2026-10-14T08:00:00"),
-        ("Mon Jan  5, 12 PM - 1 PM", "2026-01-05T12:00:00"),
-        ("Wed Jun  1, 12 AM - 1 AM", "2026-06-01T00:00:00"),
-        ("Fri Dec 31, 11 PM - 12 AM","2026-12-31T23:00:00"),
+        ("Thu Oct 14, 8 AM - 9 AM",  "2026-10-14T08:00:00-04:00"),
+        ("Mon Jan  5, 12 PM - 1 PM", "2026-01-05T12:00:00-05:00"),
+        ("Wed Jun  1, 12 AM - 1 AM", "2026-06-01T00:00:00-04:00"),
+        ("Fri Dec 31, 11 PM - 12 AM","2026-12-31T23:00:00-05:00"),
     ])
     def test_parse(self, raw, expected):
         import datetime
@@ -60,3 +60,11 @@ class TestValidateReading:
     def test_zero_generation_raises(self):
         with pytest.raises(IncompleteReadingError, match="Implausible"):
             _validate_reading({**self.GOOD, "power_generated_mw": 0.0})
+
+
+class TestTimeutil:
+    def test_eastern_iso_dst_offsets(self):
+        import datetime
+        from pipelines.timeutil import eastern_iso
+        assert eastern_iso(datetime.datetime(2026, 7, 1, 9)) == "2026-07-01T09:00:00-04:00"
+        assert eastern_iso(datetime.datetime(2026, 1, 1, 9)) == "2026-01-01T09:00:00-05:00"

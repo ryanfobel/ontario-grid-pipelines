@@ -35,6 +35,12 @@ jobs:
             echo "No data branch found — starting fresh"
           fi
 
+      - name: Apply one-time timezone fix (idempotent)
+        run: |
+          if [ -f ontario_grid.duckdb ]; then
+            python scripts/fix_historical_timezone.py
+          fi
+
       - name: Run historical migration
         run: |
           python scripts/migrate_historical.py --sources ${{ github.event.inputs.sources }}
