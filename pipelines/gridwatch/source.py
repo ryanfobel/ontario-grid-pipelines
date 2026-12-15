@@ -29,6 +29,11 @@ from tenacity import (
 
 logger = logging.getLogger(__name__)
 
+
+class IncompleteReadingError(RuntimeError):
+    """The page was scraped before its summary totals finished loading."""
+
+
 GRIDWATCH_URL = "https://live.gridwatch.ca/home-page.html"
 
 SOURCES = ["nuclear", "hydro", "gas", "wind", "biofuel", "solar"]
@@ -71,7 +76,9 @@ def _make_driver() -> webdriver.Chrome:
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=2, min=2, max=30),
-    retry=retry_if_exception_type((TimeoutException, WebDriverException)),
+    retry=retry_if_exception_type(
+        (TimeoutException, WebDriverException, IncompleteReadingError)
+    ),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
@@ -112,7 +119,23 @@ def _scrape(driver: webdriver.Chrome) -> dict:
         record[f"{source}_pct"] = _parse_float(pct_val.replace("%", ""))
         record[f"{source}_mw"] = _parse_float(out_val.replace(" MW", "").replace(",", ""))
 
+    _validate_reading(record)
     return record
+
+
+def _validate_reading(record: dict) -> None:
+    """Raise IncompleteReadingError if the summary totals were not populated.
+
+    The totals block can render after the per-fuel block; reading it too early
+    yields None (or 0 generation). Raising lets the retry reload the page.
+    """
+    missing = [f for f, _ in _SUMMARY_TEXT_FIELDS.values() if record.get(f) is None]
+    if missing:
+        raise IncompleteReadingError(f"Summary fields not populated: {missing}")
+    if record["power_generated_mw"] <= 0:
+        raise IncompleteReadingError(
+            f"Implausible power_generated_mw={record['power_generated_mw']}"
+        )
 
 
 def _parse_timestamp(time_of_reading: str, today: dt.date | None = None) -> str:

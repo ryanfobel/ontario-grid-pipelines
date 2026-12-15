@@ -77,6 +77,9 @@ select ts, imports_mw, exports_mw, net_import_exports_mw, power_generated_mw,
        nuclear_mw, nuclear_pct, hydro_mw, hydro_pct, gas_mw, gas_pct,
        wind_mw, wind_pct, biofuel_mw, biofuel_pct, solar_mw, solar_pct
 from combined
+-- Gridwatch outages are recorded as zero (or missing) generation with demand
+-- derived from imports/exports; they are not real readings.
+where power_generated_mw > 0
 qualify row_number() over (partition by ts order by _priority desc) = 1
 
 {% endif %}

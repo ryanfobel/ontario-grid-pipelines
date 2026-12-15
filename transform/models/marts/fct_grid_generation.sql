@@ -18,3 +18,5 @@ select
         1
     ) as clean_pct
 from {{ ref('stg_ieso_generation') }}
+-- IESO reporting gaps appear as all-zero rows
+where total_mw > 0

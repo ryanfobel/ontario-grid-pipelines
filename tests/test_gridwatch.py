@@ -1,7 +1,12 @@
 """Tests for gridwatch source parsing logic."""
 import pytest
 
-from pipelines.gridwatch.source import _parse_float, _parse_timestamp
+from pipelines.gridwatch.source import (
+    IncompleteReadingError,
+    _parse_float,
+    _parse_timestamp,
+    _validate_reading,
+)
 
 
 class TestTimestampParsing:
@@ -34,3 +39,24 @@ class TestParseFloat:
 
     def test_non_numeric_returns_none(self):
         assert _parse_float("N/A") is None
+
+
+class TestValidateReading:
+    GOOD = {
+        "power_generated_mw": 19000.0,
+        "ontario_demand_mw": 16000.0,
+        "total_emissions_tonnes": 700.0,
+        "co2e_intensity_gco2_per_kwh": 36.0,
+    }
+
+    def test_complete_reading_passes(self):
+        _validate_reading(self.GOOD)
+
+    @pytest.mark.parametrize("field", list(GOOD))
+    def test_missing_field_raises(self, field):
+        with pytest.raises(IncompleteReadingError, match=field):
+            _validate_reading({**self.GOOD, field: None})
+
+    def test_zero_generation_raises(self):
+        with pytest.raises(IncompleteReadingError, match="Implausible"):
+            _validate_reading({**self.GOOD, "power_generated_mw": 0.0})
