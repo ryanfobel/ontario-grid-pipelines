@@ -25,6 +25,8 @@ import dlt
 import pandas as pd
 import requests
 
+from pipelines.retry_utils import retry_http_request
+
 FUEL_MIX_URL = (
     "https://www.ieso.ca/-/media/Files/IESO/Power-Data/fuel-mix/{year}{month:02d}.csv"
 )
@@ -99,17 +101,24 @@ def ieso_generation(
 
 # ── Plant→fuel mapping ────────────────────────────────────────────────────
 
+@retry_http_request
+def _fetch_xml(url: str, timeout: int = 30) -> requests.Response:
+    """Fetch XML with retry logic."""
+    response = requests.get(url, timeout=timeout)
+    response.raise_for_status()
+    return response
+
+
 def _get_plant_fuel_mapping() -> dict[str, str]:
     """Fetch generator→fuel-type mapping from the most recent available IESO daily XML."""
     for days_back in range(1, 10):
         target = (date.today() - timedelta(days=days_back)).strftime("%Y%m%d")
         url = XML_DAILY_URL.format(date=target)
         try:
-            r = requests.get(url, timeout=30)
-            if r.ok:
-                m = _parse_xml_mapping(r.text)
-                print(f"IESO: loaded plant→fuel mapping for {len(m)} generators from {target}")
-                return m
+            r = _fetch_xml(url)
+            m = _parse_xml_mapping(r.text)
+            print(f"IESO: loaded plant→fuel mapping for {len(m)} generators from {target}")
+            return m
         except requests.RequestException:
             continue
     print("IESO: could not fetch XML mapping; falling back to name inference")
@@ -155,6 +164,14 @@ def _norm(name: str) -> str:
 
 # ── Excel path (2010–2019-04) ─────────────────────────────────────────────
 
+@retry_http_request
+def _fetch_excel(url: str, timeout: int = 180) -> requests.Response:
+    """Fetch Excel file with retry logic."""
+    response = requests.get(url, timeout=timeout)
+    response.raise_for_status()
+    return response
+
+
 def _yield_from_excel(
     url: str,
     mapping: dict[str, str],
@@ -163,8 +180,7 @@ def _yield_from_excel(
     year: int | None = None,
 ) -> Iterator[dict]:
     try:
-        r = requests.get(url, timeout=180)
-        r.raise_for_status()
+        r = _fetch_excel(url)
     except requests.RequestException as exc:
         print(f"IESO: skipping {url}: {exc}")
         return
@@ -211,11 +227,18 @@ def _yield_from_excel(
 
 # ── CSV path (2019-05+) ───────────────────────────────────────────────────
 
+@retry_http_request
+def _fetch_csv(url: str, timeout: int = 30) -> requests.Response:
+    """Fetch CSV with retry logic."""
+    response = requests.get(url, timeout=timeout)
+    response.raise_for_status()
+    return response
+
+
 def _yield_from_csv(year: int, month: int) -> Iterator[dict]:
     url = FUEL_MIX_URL.format(year=year, month=month)
     try:
-        r = requests.get(url, timeout=30)
-        r.raise_for_status()
+        r = _fetch_csv(url)
     except requests.HTTPError:
         return
 

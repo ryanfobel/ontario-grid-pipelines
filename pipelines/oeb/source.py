@@ -14,6 +14,8 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
+from pipelines.retry_utils import retry_http_request
+
 OEB_ELECTRICITY_URL = (
     "https://www.oeb.ca/consumer-information-and-protection/"
     "electricity-rates/historical-electricity-rates"
@@ -23,6 +25,14 @@ OEB_ELECTRICITY_URL = (
 @dlt.source(name="oeb")
 def oeb_source() -> dlt.SourceReference:
     return oeb_rates()
+
+
+@retry_http_request
+def _fetch_oeb_page(url: str, headers: dict, timeout: int = 30) -> requests.Response:
+    """Fetch OEB page with retry logic."""
+    response = requests.get(url, headers=headers, timeout=timeout)
+    response.raise_for_status()
+    return response
 
 
 @dlt.resource(
@@ -38,8 +48,7 @@ def oeb_rates() -> Iterator[dict]:
         )
     }
     try:
-        r = requests.get(OEB_ELECTRICITY_URL, headers=headers, timeout=30)
-        r.raise_for_status()
+        r = _fetch_oeb_page(OEB_ELECTRICITY_URL, headers)
     except requests.HTTPError as exc:
         # OEB blocks datacenter IPs (x-deny-reason: host_not_allowed).
         # Run locally and commit the result, or seed via migrate_historical.py.

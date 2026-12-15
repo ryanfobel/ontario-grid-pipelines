@@ -13,8 +13,21 @@ from typing import Iterator
 
 import dlt
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+
+import logging
+
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+logger = logging.getLogger(__name__)
 
 GRIDWATCH_URL = "https://live.gridwatch.ca/home-page.html"
 
@@ -55,6 +68,13 @@ def _make_driver() -> webdriver.Chrome:
     return webdriver.Chrome(options=opts)
 
 
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=2, min=2, max=30),
+    retry=retry_if_exception_type((TimeoutException, WebDriverException)),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True,
+)
 def _scrape(driver: webdriver.Chrome) -> dict:
     driver.get(GRIDWATCH_URL)
 
