@@ -21,10 +21,10 @@ each CI run — no history accumulates).
 ## Quickstart
 
 ```bash
-pip install -e .
-python pipeline.py            # run all sources + dbt
-python pipeline.py --sources ieso --skip-dbt   # one source only
-python pipeline.py --full-refresh              # replace all data
+pixi install
+pixi run pipeline                                   # run all sources + dbt
+pixi run python pipeline.py --sources ieso --skip-dbt   # one source only
+pixi run python pipeline.py --full-refresh              # replace all data
 ```
 
 ## One-time historical migration
