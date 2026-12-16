@@ -27,7 +27,7 @@ import pandas as pd
 import requests
 
 from pipelines.retry_utils import retry_http_request
-from pipelines.timeutil import eastern_iso
+from pipelines.timeutil import to_utc_iso
 
 FUEL_MIX_URL = (
     "https://www.ieso.ca/-/media/Files/IESO/Power-Data/fuel-mix/{year}{month:02d}.csv"
@@ -210,8 +210,8 @@ def _yield_from_excel(
         if row_date < start or row_date > end:
             continue
 
-        timestamp = eastern_iso(
-            dt.datetime.combine(row_date, dt.time(int(row["HOUR"])))
+        timestamp = to_utc_iso(
+            dt.datetime.combine(row_date, dt.time(int(row["HOUR"]))), "est_fixed"
         )
         fuel_totals: dict[str, float] = {f: 0.0 for f in FUEL_COLS if f != "total"}
 
@@ -250,7 +250,7 @@ def _yield_from_csv(year: int, month: int) -> Iterator[dict]:
     df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_", regex=False)
     df["timestamp"] = (
         pd.to_datetime(df["date"]) + pd.to_timedelta(df["hour"].astype(int) - 1, unit="h")
-    ).map(lambda t: eastern_iso(t.to_pydatetime()))
+    ).map(lambda t: to_utc_iso(t.to_pydatetime(), "est_fixed"))
 
     for row in df.itertuples(index=False):
         yield {

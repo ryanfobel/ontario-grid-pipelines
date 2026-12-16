@@ -4,7 +4,7 @@
 {% set has_hist = source_exists('ieso_generation_historical') %}
 
 {% if not has_live and not has_hist %}
-select null::timestamptz as ts, 0::double as nuclear_mw, 0::double as gas_mw,
+select null::timestamptz as ts, null::timestamp as ts_local, 0::double as nuclear_mw, 0::double as gas_mw,
        0::double as hydro_mw, 0::double as wind_mw, 0::double as solar_mw,
        0::double as biofuel_mw, 0::double as other_mw, 0::double as total_mw
 where false
@@ -14,7 +14,7 @@ where false
 with combined as (
     {% if has_hist %}
     select
-        (timestamp::timestamp at time zone 'America/Toronto') as ts,
+        timestamp::timestamptz          as ts,
         coalesce(nuclear, 0)::double    as nuclear_mw,
         coalesce(gas, 0)::double        as gas_mw,
         coalesce(hydro, 0)::double      as hydro_mw,
@@ -45,7 +45,7 @@ with combined as (
     {% endif %}
 )
 
-select ts, nuclear_mw, gas_mw, hydro_mw, wind_mw, solar_mw, biofuel_mw, other_mw, total_mw
+select ts, (ts at time zone 'America/Toronto') as ts_local, nuclear_mw, gas_mw, hydro_mw, wind_mw, solar_mw, biofuel_mw, other_mw, total_mw
 from combined
 qualify row_number() over (partition by ts order by _priority desc) = 1
 

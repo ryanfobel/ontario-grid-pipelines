@@ -39,8 +39,8 @@ class TestFuelMixCsvParsing:
             )
             mock_get.return_value.raise_for_status = lambda: None
             rows = list(_yield_from_csv(2024, 6))
-        assert rows[0]["timestamp"] == "2024-06-01T00:00:00-04:00"
-        assert rows[1]["timestamp"] == "2024-06-01T01:00:00-04:00"
+        assert rows[0]["timestamp"] == "2024-06-01T05:00:00+00:00"
+        assert rows[1]["timestamp"] == "2024-06-01T06:00:00+00:00"
 
     def test_fuel_columns_present(self):
         with patch("pipelines.ieso.source.requests.get") as mock_get:
@@ -144,8 +144,8 @@ class TestExcelParsing:
                 date(2015, 1, 1), date(2015, 12, 31),
             ))
         # HOUR=1 → 0-based → T00:00:00; HOUR=2 → T01:00:00
-        assert rows[0]["timestamp"] == "2015-01-01T00:00:00-05:00"
-        assert rows[1]["timestamp"] == "2015-01-01T01:00:00-05:00"
+        assert rows[0]["timestamp"] == "2015-01-01T05:00:00+00:00"
+        assert rows[1]["timestamp"] == "2015-01-01T06:00:00+00:00"
 
     def test_date_filter(self):
         excel_bytes = self._make_excel_bytes()

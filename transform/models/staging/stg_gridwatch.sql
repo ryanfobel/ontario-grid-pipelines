@@ -4,7 +4,7 @@
 {% set has_hist = source_exists('gridwatch_readings_historical') %}
 
 {% if not has_live and not has_hist %}
-select null::timestamptz as ts, 0::double as imports_mw, 0::double as exports_mw,
+select null::timestamptz as ts, null::timestamp as ts_local, 0::double as imports_mw, 0::double as exports_mw,
        0::double as net_import_exports_mw, 0::double as power_generated_mw,
        0::double as ontario_demand_mw, 0::double as total_emissions_tonnes,
        0::double as co2e_intensity_gco2_per_kwh, 0::double as nuclear_mw,
@@ -19,7 +19,7 @@ where false
 with combined as (
     {% if has_hist %}
     select
-        (timestamp::timestamp at time zone 'America/Toronto') as ts,
+        timestamp::timestamptz              as ts,
         imports_mw::double                  as imports_mw,
         exports_mw::double                  as exports_mw,
         net_import_exports_mw::double       as net_import_exports_mw,
@@ -72,7 +72,7 @@ with combined as (
     {% endif %}
 )
 
-select ts, imports_mw, exports_mw, net_import_exports_mw, power_generated_mw,
+select ts, (ts at time zone 'America/Toronto') as ts_local, imports_mw, exports_mw, net_import_exports_mw, power_generated_mw,
        ontario_demand_mw, total_emissions_tonnes, co2e_intensity_gco2_per_kwh,
        nuclear_mw, nuclear_pct, hydro_mw, hydro_pct, gas_mw, gas_pct,
        wind_mw, wind_pct, biofuel_mw, biofuel_pct, solar_mw, solar_pct

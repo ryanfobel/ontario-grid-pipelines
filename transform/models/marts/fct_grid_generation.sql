@@ -1,9 +1,9 @@
 {{ config(materialized='table') }}
 
 select
-    date_trunc('hour',  ts) as hour,
-    date_trunc('day',   ts) as day,
-    date_trunc('month', ts) as month,
+    date_trunc('hour', ts)             as hour,          -- UTC instant
+    date_trunc('day', ts_local)        as day,           -- Eastern calendar day
+    date_trunc('month', ts_local)      as month,         -- Eastern calendar month
     nuclear_mw,
     gas_mw,
     hydro_mw,

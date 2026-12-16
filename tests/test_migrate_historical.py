@@ -10,36 +10,27 @@ _spec = importlib.util.spec_from_file_location(
 )
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
-_to_eastern_naive = _mod._to_eastern_naive
+_gridwatch_to_utc = _mod._gridwatch_to_utc
+_ieso_label_to_utc = _mod._ieso_label_to_utc
 
 
-def _normalize_gridwatch_index(idx):
-    """Delegates to the real migration helper."""
-    return _to_eastern_naive(idx)
+class TestTimestampNormalization:
+    def test_gridwatch_offsets_resolve_to_utc(self):
+        idx = pd.Index(["2023-03-12 01:00:00-05:00", "2023-03-12 03:00:00-04:00",
+                        "2022-07-22 19:00:00-04:00"])
+        assert list(_gridwatch_to_utc(idx)) == [
+            "2023-03-12T06:00:00+00:00", "2023-03-12T07:00:00+00:00",
+            "2022-07-22T23:00:00+00:00"]
 
+    def test_gridwatch_fall_back_hours_stay_distinct(self):
+        idx = pd.Index(["2024-11-03 01:00:00-04:00", "2024-11-03 01:00:00-05:00"])
+        assert len(set(_gridwatch_to_utc(idx))) == 2
 
-class TestGridwatchTimestampNormalization:
-    def test_offsets_resolve_to_eastern_wall_clock(self):
-        idx = pd.Index([
-            "2023-03-12 01:00:00-05:00",  # EST
-            "2023-03-12 03:00:00-04:00",  # EDT (after spring-forward)
-        ])
-        assert list(_normalize_gridwatch_index(idx)) == [
-            "2023-03-12T01:00:00", "2023-03-12T03:00:00",
-        ]
-
-    def test_summer_offset_not_converted_to_utc(self):
-        idx = pd.Index(["2022-07-22 19:00:00-04:00"])
-        assert _normalize_gridwatch_index(idx)[0] == "2022-07-22T19:00:00"
-
-    def test_utc_input_converted_to_eastern(self):
-        idx = pd.Index(["2024-01-01 05:00:00+00:00"])
-        assert _normalize_gridwatch_index(idx)[0] == "2024-01-01T00:00:00"
-
-    def test_output_is_naive_iso8601(self):
-        result = _normalize_gridwatch_index(pd.Index(["2024-07-04 15:30:00-04:00"]))
-        assert result[0] == "2024-07-04T15:30:00"
-        assert "+" not in result[0] and "Z" not in result[0]
+    def test_ieso_labels_are_est_wall_clock(self):
+        # Old repo labelled summer hours with -04:00; the wall clock is really EST.
+        idx = pd.Index(["2022-07-20 08:00:00-04:00", "2022-01-20 08:00:00-05:00"])
+        assert list(_ieso_label_to_utc(idx)) == [
+            "2022-07-20T13:00:00+00:00", "2022-01-20T13:00:00+00:00"]
 
 
 class TestDuckDBInsertByName:
@@ -75,18 +66,54 @@ class TestFixHistoricalTimezone:
         spec.loader.exec_module(mod)
         return mod
 
-    def test_converts_utc_clock_to_eastern_once(self):
-        mod = self._load()
+    def _db(self):
         con = duckdb.connect(":memory:")
         con.execute("CREATE SCHEMA raw")
+        con.execute("CREATE TABLE raw._fixes (name VARCHAR PRIMARY KEY)")
+        con.execute("INSERT INTO raw._fixes VALUES ('tz_eastern_v1')")
         con.execute("CREATE TABLE raw.gridwatch_readings_historical (timestamp TIMESTAMP, v DOUBLE)")
-        con.execute("""INSERT INTO raw.gridwatch_readings_historical VALUES
-            ('2022-07-22 23:00:00', 1), ('2024-01-01 05:00:00', 2),
-            ('2024-11-03 05:00:00', 3), ('2024-11-03 06:00:00', 4)""")  # last two: fall-back
+        con.execute("INSERT INTO raw.gridwatch_readings_historical VALUES "
+                    "('2022-07-22 19:00:00', 1), ('2024-01-01 00:00:00', 2)")
+        con.execute("CREATE TABLE raw.ieso_generation_historical (timestamp TIMESTAMP, gas DOUBLE)")
+        con.execute("INSERT INTO raw.ieso_generation_historical VALUES "
+                    "('2022-07-20 08:00:00', 1), ('2022-01-20 08:00:00', 2)")
+        return con
+
+    def test_converts_eastern_and_est_wall_clock_to_utc_once(self):
+        mod, con = self._load(), self._db()
         mod.fix(con)
-        got = [str(r[0]) for r in con.execute(
+        con.execute("SET TimeZone = 'UTC'")
+        gw = [str(r[0]) for r in con.execute(
             "SELECT timestamp FROM raw.gridwatch_readings_historical ORDER BY 1").fetchall()]
-        assert got == ["2022-07-22 19:00:00", "2024-01-01 00:00:00", "2024-11-03 01:00:00"]
+        ie = [str(r[0]) for r in con.execute(
+            "SELECT timestamp FROM raw.ieso_generation_historical ORDER BY 1").fetchall()]
+        assert gw == ["2022-07-22 23:00:00+00:00", "2024-01-01 05:00:00+00:00"]   # EDT, EST
+        assert ie == ["2022-01-20 13:00:00+00:00", "2022-07-20 13:00:00+00:00"]   # EST both seasons
+        types = {r[0]: r[1] for r in con.execute(
+            "SELECT table_name, data_type FROM information_schema.columns "
+            "WHERE column_name = 'timestamp'").fetchall()}
+        assert set(types.values()) == {"TIMESTAMP WITH TIME ZONE"}
         mod.fix(con)  # second run is a no-op
         assert con.execute(
-            "SELECT count(*) FROM raw.gridwatch_readings_historical").fetchone()[0] == 3
+            "SELECT count(*) FROM raw.gridwatch_readings_historical").fetchone()[0] == 2
+
+    def test_result_independent_of_session_timezone(self):
+        mod = self._load()
+        results = []
+        for tz in ("UTC", "America/Toronto", "Asia/Tokyo"):
+            con = self._db()
+            con.execute(f"SET TimeZone = '{tz}'")
+            mod.fix(con)
+            results.append(con.execute(
+                "SELECT epoch(timestamp) FROM raw.gridwatch_readings_historical ORDER BY 1"
+            ).fetchall())
+        assert results[0] == results[1] == results[2]
+
+    def test_unknown_convention_is_skipped(self):
+        mod, con = self._load(), self._db()
+        con.execute("DELETE FROM raw._fixes")
+        mod.fix(con)
+        assert con.execute(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_name = 'gridwatch_readings_historical' AND column_name = 'timestamp'"
+        ).fetchone()[0] == "TIMESTAMP"

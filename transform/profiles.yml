@@ -4,3 +4,5 @@ ontario_grid:
     dev:
       type: duckdb
       path: "{{ env_var('ONTARIO_GRID_DB', 'ontario_grid.duckdb') }}"
+      settings:
+        TimeZone: UTC   # date_trunc on TIMESTAMPTZ must not depend on the host timezone

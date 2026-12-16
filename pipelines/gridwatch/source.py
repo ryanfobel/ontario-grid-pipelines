@@ -12,7 +12,7 @@ import re
 from typing import Iterator
 
 import dlt
-from pipelines.timeutil import eastern_iso
+from pipelines.timeutil import to_utc_iso
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options
@@ -139,8 +139,12 @@ def _validate_reading(record: dict) -> None:
         )
 
 
-def _parse_timestamp(time_of_reading: str, today: dt.date | None = None) -> str:
-    """Convert 'Thu Oct 14, 8 AM - 9 AM' → ISO 8601 datetime with Eastern offset."""
+def _parse_timestamp(
+    time_of_reading: str,
+    today: dt.date | None = None,
+    now: dt.datetime | None = None,
+) -> str:
+    """Convert 'Thu Oct 14, 8 AM - 9 AM' → ISO 8601 UTC datetime (page times are Eastern, DST-aware)."""
     # \s+ handles the double-space IESO uses before single-digit days ("Jan  5")
     m = re.match(r"\w+ (\w+)\s+(\d+), (\d+) (AM|PM)", time_of_reading)
     if not m:
@@ -157,7 +161,7 @@ def _parse_timestamp(time_of_reading: str, today: dt.date | None = None) -> str:
     # Edge case: page shows December reading in January
     if today.month == 1 and month == 12:
         year -= 1
-    return eastern_iso(dt.datetime(year, month, int(day_str), hour))
+    return to_utc_iso(dt.datetime(year, month, int(day_str), hour), "eastern", now)
 
 
 def _parse_float(val: str) -> float | None:

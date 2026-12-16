@@ -1,5 +1,5 @@
 SELECT
-    CAST(hour AS DATE) as day,
+    CAST(day AS DATE) as day,
     AVG(nuclear_mw) as nuclear,
     AVG(hydro_mw) as hydro,
     AVG(wind_mw) as wind,

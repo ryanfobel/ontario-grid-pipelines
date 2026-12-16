@@ -11,10 +11,10 @@ from pipelines.gridwatch.source import (
 
 class TestTimestampParsing:
     @pytest.mark.parametrize("raw,expected", [
-        ("Thu Oct 14, 8 AM - 9 AM",  "2026-10-14T08:00:00-04:00"),
-        ("Mon Jan  5, 12 PM - 1 PM", "2026-01-05T12:00:00-05:00"),
-        ("Wed Jun  1, 12 AM - 1 AM", "2026-06-01T00:00:00-04:00"),
-        ("Fri Dec 31, 11 PM - 12 AM","2026-12-31T23:00:00-05:00"),
+        ("Thu Oct 14, 8 AM - 9 AM",  "2026-10-14T12:00:00+00:00"),
+        ("Mon Jan  5, 12 PM - 1 PM", "2026-01-05T17:00:00+00:00"),
+        ("Wed Jun  1, 12 AM - 1 AM", "2026-06-01T04:00:00+00:00"),
+        ("Fri Dec 31, 11 PM - 12 AM","2027-01-01T04:00:00+00:00"),
     ])
     def test_parse(self, raw, expected):
         import datetime
@@ -63,8 +63,31 @@ class TestValidateReading:
 
 
 class TestTimeutil:
-    def test_eastern_iso_dst_offsets(self):
+    def test_eastern_rule_uses_dst_offsets(self):
         import datetime
-        from pipelines.timeutil import eastern_iso
-        assert eastern_iso(datetime.datetime(2026, 7, 1, 9)) == "2026-07-01T09:00:00-04:00"
-        assert eastern_iso(datetime.datetime(2026, 1, 1, 9)) == "2026-01-01T09:00:00-05:00"
+        from pipelines.timeutil import to_utc_iso
+        assert to_utc_iso(datetime.datetime(2026, 7, 1, 9)) == "2026-07-01T13:00:00+00:00"
+        assert to_utc_iso(datetime.datetime(2026, 1, 1, 9)) == "2026-01-01T14:00:00+00:00"
+
+    def test_est_fixed_ignores_dst(self):
+        import datetime
+        from pipelines.timeutil import to_utc_iso
+        for month in (1, 7):
+            assert to_utc_iso(datetime.datetime(2026, month, 1, 9), "est_fixed") == (
+                f"2026-0{month}-01T14:00:00+00:00")
+
+    def test_fall_back_hour_picks_instant_closest_to_now(self):
+        import datetime
+        from pipelines.timeutil import UTC, to_utc_iso
+        wall = datetime.datetime(2026, 11, 1, 1)           # occurs at 05:00Z (EDT) and 06:00Z (EST)
+        early = datetime.datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+        late = datetime.datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
+        assert to_utc_iso(wall, "eastern", early) == "2026-11-01T05:00:00+00:00"
+        assert to_utc_iso(wall, "eastern", late) == "2026-11-01T06:00:00+00:00"
+
+    def test_unknown_rule_raises(self):
+        import datetime
+        import pytest
+        from pipelines.timeutil import to_utc_iso
+        with pytest.raises(ValueError):
+            to_utc_iso(datetime.datetime(2026, 1, 1), "mars")

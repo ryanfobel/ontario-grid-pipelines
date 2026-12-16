@@ -63,16 +63,22 @@ GRIDWATCH_COL_MAP = {
 IESO_FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"]
 
 
-def _to_eastern_naive(idx: pd.Index) -> pd.Index:
-    """Parse offset-bearing timestamps → naive America/Toronto wall clock (ISO 8601).
+def _gridwatch_to_utc(idx: pd.Index) -> pd.Index:
+    """Gridwatch's CSV index carries exact UTC offsets → UTC ISO 8601 strings."""
+    return pd.to_datetime(idx, utc=True).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
-    Historical tables store the Eastern wall clock; staging localizes it. Fall-back
-    hours collapse to one row because the wall-clock string is the dedup key.
+
+def _ieso_label_to_utc(idx: pd.Index) -> pd.Index:
+    """IESO reports are Eastern *Standard* Time all year (no DST).
+
+    ontario-grid-data labelled those wall-clock hours with a DST-aware offset
+    (-04:00 in summer), so the offset is wrong for half the year. Keep only the
+    wall-clock digits and treat them as UTC-5. (Verified: Gridwatch emissions vs
+    IESO gas output align at zero shift in winter and -1 h in summer under the
+    old labels.)
     """
-    return (
-        pd.to_datetime(idx, utc=True).tz_convert("America/Toronto")
-        .tz_localize(None).strftime("%Y-%m-%dT%H:%M:%S")
-    )
+    wall = pd.to_datetime(pd.Index(idx).astype(str).str[:19])
+    return (wall + pd.Timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
 def _fetch_csv(url: str) -> pd.DataFrame | None:
@@ -150,7 +156,7 @@ def migrate_gridwatch(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> 
             return
 
     df.index.name = "timestamp"
-    df.index = _to_eastern_naive(df.index)
+    df.index = _gridwatch_to_utc(df.index)
     df = df.rename(columns=GRIDWATCH_COL_MAP)
     keep = [c for c in df.columns if c in GRIDWATCH_COL_MAP.values()]
     df = df[keep].reset_index().drop_duplicates(subset=["timestamp"])
@@ -160,12 +166,12 @@ def migrate_gridwatch(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> 
     con.execute("DROP TABLE IF EXISTS raw.gridwatch_readings_historical")
     con.execute("""
         CREATE TABLE raw.gridwatch_readings_historical AS
-        SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM df WHERE 1=0
+        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM df WHERE 1=0
     """)
     con.execute("""
         INSERT INTO raw.gridwatch_readings_historical BY NAME
-        SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM df
-        WHERE timestamp::TIMESTAMP NOT IN (SELECT timestamp FROM raw.gridwatch_readings_historical)
+        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM df
+        WHERE timestamp::TIMESTAMPTZ NOT IN (SELECT timestamp FROM raw.gridwatch_readings_historical)
     """)
     print(f"  gridwatch: {len(df):,} rows")
 
@@ -194,7 +200,7 @@ def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
             if df is None:
                 continue
 
-        df.index = _to_eastern_naive(df.index)
+        df.index = _ieso_label_to_utc(df.index)
         df.columns = df.columns.str.strip()
         gen_cols = [c for c in df.columns if c.upper() != "TOTAL"]
 
@@ -221,12 +227,12 @@ def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
     con.execute("DROP TABLE IF EXISTS raw.ieso_generation_historical")
     con.execute("""
         CREATE TABLE raw.ieso_generation_historical AS
-        SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM result WHERE 1=0
+        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM result WHERE 1=0
     """)
     con.execute("""
         INSERT INTO raw.ieso_generation_historical BY NAME
-        SELECT timestamp::TIMESTAMP AS timestamp, * EXCLUDE (timestamp) FROM result
-        WHERE timestamp::TIMESTAMP NOT IN (SELECT timestamp FROM raw.ieso_generation_historical)
+        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM result
+        WHERE timestamp::TIMESTAMPTZ NOT IN (SELECT timestamp FROM raw.ieso_generation_historical)
     """)
     print(f"  IESO: {len(result):,} rows from {IESO_YEARS[0]}–{IESO_YEARS[-1]}")
 
