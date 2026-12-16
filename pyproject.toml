@@ -28,7 +28,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["pipelines*"]
+include = ["pipelines*", "analysis*"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
