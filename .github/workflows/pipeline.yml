@@ -124,6 +124,9 @@ jobs:
               echo "⚠️  WARNING: source $SOURCE failed, continuing"
           done
 
+      - name: Load dbt seeds
+        run: dbt seed --project-dir transform --profiles-dir transform
+
       - name: Run dbt transforms
         run: dbt run --project-dir transform --profiles-dir transform
 

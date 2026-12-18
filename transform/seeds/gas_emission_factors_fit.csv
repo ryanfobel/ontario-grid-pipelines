@@ -1,0 +1,2 @@
+fitted_on,fit_start,fit_end,fit_hours,n_plants,r2,mae_t,holdout_blocks,holdout_hours,holdout_mae_t,holdout_mae_pct
+2026-12-18,2021-10-14,2026-12-18,38189,55,0.99991,1.28,6,6542,1.45,0.16

@@ -14,9 +14,16 @@ models:
         data_tests: [not_null]
 
   - name: fct_co2_intensity
-    description: Wide hourly fact — IESO fuel mix joined with gridwatch live readings.
+    description: >
+      Wide hourly fact — IESO fuel mix joined with gridwatch live readings, plus an estimate
+      of emissions/intensity from IESO gas-plant output for hours Gridwatch lacks.
     columns:
       - name: hour
         data_tests:
           - not_null
           - unique
+      - name: co2e_source
+        description: "gridwatch = Gridwatch's reading; estimated = from gas-plant output x fitted factors (replicates Gridwatch's method, not physical truth)."
+        data_tests:
+          - accepted_values:
+              values: ['gridwatch', 'estimated']

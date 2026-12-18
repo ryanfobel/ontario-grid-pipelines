@@ -14,8 +14,15 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
+seeds:
+  ontario_grid:
+    +schema: reference
+
 models:
   ontario_grid:
+    intermediate:
+      +materialized: view
+      +schema: intermediate
     staging:
       +materialized: view
       +schema: staging

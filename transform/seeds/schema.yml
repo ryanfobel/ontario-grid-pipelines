@@ -1,0 +1,19 @@
+version: 2
+
+seeds:
+  - name: gas_emission_factors
+    description: >
+      Per-plant CO2e emission factors (tonnes per MWh of output) for Ontario gas plants, fitted by
+      scripts/fit_emission_factors.py to Gridwatch's published hourly emissions (non-negative least
+      squares on IESO plant output). They replicate Gridwatch's method, not physical emissions:
+      plants flagged gridwatch_ignores_plant (e.g. Napanee) run but do not move Gridwatch's total.
+      Refit when new gas plants appear (see the assert_gas_plants_have_factors test).
+    columns:
+      - name: generator
+        description: IESO generator name, as in the monthly generator output report.
+        data_tests: [unique, not_null]
+      - name: t_co2e_per_mwh
+        data_tests:
+          - not_null
+  - name: gas_emission_factors_fit
+    description: One row of fit quality and provenance for gas_emission_factors.

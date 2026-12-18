@@ -104,6 +104,10 @@ def run_dlt(
 
 def run_dbt() -> None:
     subprocess.run(
+        ["dbt", "seed", "--project-dir", "transform", "--profiles-dir", "transform"],
+        check=True,
+    )
+    subprocess.run(
         ["dbt", "run", "--project-dir", "transform", "--profiles-dir", "transform"],
         check=True,
     )

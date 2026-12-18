@@ -34,6 +34,20 @@ python scripts/migrate_historical.py \
   --data-dir /path/to/ontario-grid-data/data
 ```
 
+## CO2e estimates for hours Gridwatch lacks
+
+Gridwatch has gaps (and no history before Oct 2021). `fct_co2_intensity` fills them with an
+estimate from IESO gas-plant output (`raw.ieso_gas_output`, loaded by
+`pipelines/ieso/gas_output.py`) times per-plant emission factors (the `gas_emission_factors`
+dbt seed). `co2e_source` says which value you have (`gridwatch` or `estimated`); Gridwatch's
+own values are never overwritten, and `co2e_intensity_final_gco2_per_kwh` combines the two.
+
+The factors are fitted to **Gridwatch's published emissions** (`python scripts/fit_emission_factors.py`),
+so the estimate extends Gridwatch's series rather than measuring physical emissions. Gridwatch
+ignores some newer plants (e.g. Napanee); those are flagged `gridwatch_ignores_plant`. Fit quality
+(R² 0.9999, held-out error ~0.16%, intensity error ~0.3 g/kWh) is in `gas_emission_factors_fit`.
+Refit when dbt warns that a gas plant has no factor.
+
 ## Project layout
 
 ```
