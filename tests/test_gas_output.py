@@ -116,3 +116,29 @@ class TestLoad:
             assert gas_output.load_gas_output(str(db), **kw) == 0
         con = duckdb.connect(str(db), read_only=True)
         assert con.execute("SELECT count(*) FROM raw.ieso_gas_output").fetchone()[0] == 48
+
+
+class TestPipelineWiring:
+    def test_gas_loader_runs_even_when_fuel_totals_are_fresh(self, tmp_path, monkeypatch):
+        import pipeline
+        monkeypatch.setattr(pipeline, "DB_PATH", str(tmp_path / "t.duckdb"))
+        monkeypatch.setattr(pipeline, "is_fresh", lambda name: True)
+        calls = []
+        monkeypatch.setattr(pipeline, "load_gas_output", lambda db, start=None: calls.append(start))
+        pipeline.run_dlt(["ieso"])
+        assert calls == [None]            # table missing -> not fresh -> loader invoked
+
+    def test_gas_loader_skipped_when_table_is_fresh(self, tmp_path, monkeypatch):
+        import pipeline
+        db = tmp_path / "t.duckdb"
+        con = duckdb.connect(str(db))
+        con.execute("CREATE SCHEMA raw")
+        con.execute("CREATE TABLE raw.ieso_gas_output (timestamp TIMESTAMPTZ, generator VARCHAR, output_mw DOUBLE)")
+        con.execute("INSERT INTO raw.ieso_gas_output VALUES (now(), 'X', 1)")
+        con.close()
+        monkeypatch.setattr(pipeline, "DB_PATH", str(db))
+        monkeypatch.setattr(pipeline, "is_fresh", lambda name: True)
+        calls = []
+        monkeypatch.setattr(pipeline, "load_gas_output", lambda db, start=None: calls.append(start))
+        pipeline.run_dlt(["ieso"])
+        assert calls == []

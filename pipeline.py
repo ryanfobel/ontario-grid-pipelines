@@ -49,6 +49,17 @@ def is_fresh(source: str) -> bool:
     return False
 
 
+def gas_output_is_fresh() -> bool:
+    """True if raw.ieso_gas_output exists and is as recent as the fuel totals threshold."""
+    try:
+        con = duckdb.connect(DB_PATH, read_only=True)
+        last = con.execute("SELECT max(timestamp) FROM raw.ieso_gas_output").fetchone()[0]
+        con.close()
+        return last is not None and datetime.now(timezone.utc) - last < FRESHNESS_THRESHOLD["ieso"]
+    except Exception:
+        return False
+
+
 def _load_ieso_gas_output(ieso_start: str | None) -> None:
     """Gas-plant hourly output (for CO2e estimates). Loaded directly, not through dlt, to
     keep it compact; a failure here must not fail the fuel-total load."""
@@ -77,6 +88,8 @@ def run_dlt(
         backfill = name == "ieso" and ieso_start
         if not full_refresh and not backfill and is_fresh(name):
             print(f"⊘ Skipping {name} — data is less than {FRESHNESS_THRESHOLD[name]} old")
+            if name == "ieso" and not gas_output_is_fresh():
+                _load_ieso_gas_output(None)       # its own table, its own freshness
             continue
         print(f"→ Running {name} source")
         source = source_map[name](start=ieso_start) if backfill else source_map[name]()
