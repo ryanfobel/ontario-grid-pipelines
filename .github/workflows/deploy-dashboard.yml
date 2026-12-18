@@ -7,8 +7,14 @@ on:
       - 'dashboard/**'
       - '.github/workflows/deploy-dashboard.yml'
 
+  # Rebuild whenever the pipeline finishes, so the site reflects the data it just pushed.
+  workflow_run:
+    workflows: ["pipeline"]
+    types: [completed]
+    branches: [main]
+
   schedule:
-    - cron: '0 6 * * *'  # Daily at 6am
+    - cron: '0 6 * * *'  # Daily safety net, in case pipeline runs are failing or skipped
 
   workflow_dispatch:
 
@@ -24,6 +30,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # After a pipeline run, only deploy if it succeeded (its data push comes last).
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
 
     steps:
       - name: Checkout
