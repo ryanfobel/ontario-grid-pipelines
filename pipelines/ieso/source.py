@@ -49,14 +49,37 @@ CSV_FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "total"]
 
 
 @dlt.source(name="ieso")
-def ieso_source() -> dlt.SourceReference:
+def ieso_source(start: str | None = None) -> dlt.SourceReference:
+    """IESO hourly generation by fuel.
+
+    ``start`` (ISO date) backfills from that date regardless of incremental state.
+    Setting an end bound makes dlt treat it as a range backfill, so the cursor state
+    is not used or advanced and months before the stored cursor are not filtered out.
+    """
+    if start:
+        return ieso_generation(
+            updated_at=dlt.sources.incremental(
+                "timestamp",
+                initial_value=f"{start[:10]}T00:00:00",
+                end_value="2100-01-01T00:00:00+00:00",
+            )
+        )
     return ieso_generation()
+
+
+# Declared explicitly so every column exists even when a source never populates it
+# (the fuel-mix CSV has no "other"; stg_ieso_generation reads it unconditionally).
+_COLUMNS = {
+    "timestamp": {"data_type": "timestamp", "nullable": False},
+    **{f: {"data_type": "double"} for f in FUEL_COLS},
+}
 
 
 @dlt.resource(
     name="ieso_generation",
     write_disposition="merge",
     primary_key="timestamp",
+    columns=_COLUMNS,
 )
 def ieso_generation(
     updated_at: dlt.sources.incremental[str] = dlt.sources.incremental(
@@ -71,9 +94,11 @@ def ieso_generation(
     end = date.today()
 
     # ── Pre-2019: GOC Excel files ──────────────────────────────────────────
-    if start < date(2019, 5, 1):
-        mapping = _get_plant_fuel_mapping()
-
+    mapping = _get_plant_fuel_mapping() if start < date(2019, 5, 1) else {}
+    if start < date(2019, 5, 1) and not mapping:
+        # Name inference alone mis-assigns many gas plants to "other"; skip instead.
+        print("IESO: plant→fuel mapping unavailable — skipping pre-2019 Excel history")
+    elif start < date(2019, 5, 1):
         for year in range(max(2010, start.year), 2019):
             print(f"IESO: fetching GOC Excel {year}")
             yield from _yield_from_excel(
@@ -243,7 +268,12 @@ def _yield_from_csv(year: int, month: int) -> Iterator[dict]:
     url = FUEL_MIX_URL.format(year=year, month=month)
     try:
         r = _fetch_csv(url)
-    except requests.HTTPError:
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "?"
+        print(f"IESO: {year}-{month:02d} fuel-mix CSV unavailable (HTTP {status}): {url}")
+        return
+    except requests.RequestException as exc:
+        print(f"IESO: {year}-{month:02d} fuel-mix CSV request failed: {exc}")
         return
 
     df = pd.read_csv(io.StringIO(r.text))

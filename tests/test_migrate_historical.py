@@ -117,3 +117,44 @@ class TestFixHistoricalTimezone:
             "SELECT data_type FROM information_schema.columns "
             "WHERE table_name = 'gridwatch_readings_historical' AND column_name = 'timestamp'"
         ).fetchone()[0] == "TIMESTAMP"
+
+
+class TestOneOffFixes:
+    def _load(self):
+        spec = importlib.util.spec_from_file_location(
+            "one_off", Path(__file__).parent.parent / "scripts" / "one_off_fixes.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _db(self):
+        con = duckdb.connect(":memory:")
+        con.execute("CREATE SCHEMA raw")
+        con.execute("CREATE TABLE raw.gridwatch_readings "
+                    "(timestamp TIMESTAMPTZ, power_generated_mw DOUBLE, _dlt_load_id VARCHAR)")
+        con.execute("""INSERT INTO raw.gridwatch_readings VALUES
+            ('2026-12-15 12:00:00+00', 19953, '1797360008.0'),
+            ('2026-12-15 17:00:00+00', 19953, '1797362570.0'),
+            ('2026-12-19 04:00:00+00', 18747, '1797574854.0'),
+            ('2026-12-17 22:00:00+00', 21906, '1797553033.0')""")
+        return con
+
+    def test_removes_only_targeted_rows_once(self):
+        mod, con = self._load(), self._db()
+        mod.apply(con)
+        con.execute("SET TimeZone = 'UTC'")
+        left = [str(r[0]) for r in con.execute(
+            "SELECT timestamp FROM raw.gridwatch_readings ORDER BY 1").fetchall()]
+        assert left == ["2026-12-15 17:00:00+00:00", "2026-12-17 22:00:00+00:00"]
+        mod.apply(con)  # idempotent
+        assert con.execute("SELECT count(*) FROM raw.gridwatch_readings").fetchone()[0] == 2
+
+    def test_guard_leaves_row_with_different_totals(self):
+        """If the 12:00Z row's totals differ from the 17:00Z reading, it is not the duplicate."""
+        mod, con = self._load(), self._db()
+        con.execute("UPDATE raw.gridwatch_readings SET power_generated_mw = 1 "
+                    "WHERE timestamp = TIMESTAMPTZ '2026-12-15 12:00:00+00'")
+        mod.apply(con)
+        assert con.execute("SELECT count(*) FROM raw.gridwatch_readings "
+                           "WHERE timestamp = TIMESTAMPTZ '2026-12-15 12:00:00+00'"
+                           ).fetchone()[0] == 1

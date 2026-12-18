@@ -168,3 +168,76 @@ class TestNextMonth:
 
     def test_december_rolls_over(self):
         assert _next_month(date(2024, 12, 1)) == date(2025, 1, 1)
+
+
+class TestReingest:
+    def test_http_error_is_reported_with_status(self, capsys):
+        import requests
+        with patch("pipelines.ieso.source.requests.get") as mock_get:
+            resp = MagicMock(status_code=403)
+            resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
+            mock_get.return_value = resp
+            assert list(_yield_from_csv(2024, 6)) == []
+        assert "HTTP 403" in capsys.readouterr().out
+
+    def test_pre_2019_skipped_when_plant_mapping_unavailable(self, capsys):
+        from pipelines.ieso import source as src
+        with patch.object(src, "_get_plant_fuel_mapping", return_value={}), \
+                patch.object(src, "_yield_from_excel") as excel, \
+                patch.object(src, "_yield_from_csv", return_value=iter(())):
+            list(src.ieso_source(start="2010-01-01"))
+        excel.assert_not_called()
+        assert "skipping pre-2019" in capsys.readouterr().out
+
+    def test_dlt_load_creates_all_columns_with_utc_timestamps(self, tmp_path):
+        """A CSV-only load must still create `other` (stg_ieso_generation reads it)."""
+        import dlt
+        import duckdb
+        from pipelines.ieso import source as src
+
+        def fake_csv(year, month):
+            if (year, month) != (2024, 6):
+                return iter(())
+            return iter([
+                {"timestamp": "2024-06-01T05:00:00+00:00", "nuclear": 10000.0, "gas": 2000.0,
+                 "hydro": 3000.0, "wind": 1500.0, "solar": 0.0, "biofuel": 50.0,
+                 "total": 16550.0, "other": None},
+            ])
+
+        db = tmp_path / "t.duckdb"
+        pipe = dlt.pipeline("t", destination=dlt.destinations.duckdb(str(db)),
+                            dataset_name="raw", pipelines_dir=str(tmp_path / "p"))
+        with patch.object(src, "_yield_from_csv", side_effect=fake_csv):
+            pipe.run(src.ieso_source(start="2024-06-01"))
+        con = duckdb.connect(str(db), read_only=True)
+        cols = dict(con.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema = 'raw' AND table_name = 'ieso_generation'").fetchall())
+        assert cols["timestamp"] == "TIMESTAMP WITH TIME ZONE"
+        assert {"nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"} <= set(cols)
+        con.execute("SET TimeZone = 'UTC'")
+        assert str(con.execute("SELECT timestamp FROM raw.ieso_generation").fetchone()[0]) == (
+            "2024-06-01 05:00:00+00:00")
+
+    def test_backfill_start_ignores_earlier_incremental_state(self, tmp_path):
+        """With --ieso-start, months before the stored cursor must still load."""
+        import dlt
+        import duckdb
+        from pipelines.ieso import source as src
+
+        def rows_for(ts):
+            return iter([{"timestamp": ts, "nuclear": 1.0, "gas": 1.0, "hydro": 1.0,
+                          "wind": 1.0, "solar": 1.0, "biofuel": 1.0, "total": 6.0, "other": None}])
+
+        def fake_csv(year, month):
+            return {(2024, 6): rows_for("2024-06-01T05:00:00+00:00"),
+                    (2024, 7): rows_for("2024-07-01T05:00:00+00:00")}.get((year, month), iter(()))
+
+        db = tmp_path / "t.duckdb"
+        pipe = dlt.pipeline("t2", destination=dlt.destinations.duckdb(str(db)),
+                            dataset_name="raw", pipelines_dir=str(tmp_path / "p"))
+        with patch.object(src, "_yield_from_csv", side_effect=fake_csv):
+            pipe.run(src.ieso_source(start="2024-07-01"))        # cursor now at July
+            pipe.run(src.ieso_source(start="2024-06-01"))        # explicit backfill of June
+        con = duckdb.connect(str(db), read_only=True)
+        assert con.execute("SELECT count(*) FROM raw.ieso_generation").fetchone()[0] == 2

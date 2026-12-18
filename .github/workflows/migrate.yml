@@ -11,6 +11,11 @@ on:
 permissions:
   contents: write
 
+# Share the pipeline's queue: both rewrite the data branch.
+concurrency:
+  group: data-branch
+  cancel-in-progress: false
+
 jobs:
   migrate:
     runs-on: ubuntu-latest
@@ -39,6 +44,7 @@ jobs:
         run: |
           if [ -f ontario_grid.duckdb ]; then
             python scripts/fix_historical_timezone.py
+            python scripts/one_off_fixes.py
           fi
 
       - name: Run historical migration

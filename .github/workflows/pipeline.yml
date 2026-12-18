@@ -18,6 +18,15 @@ on:
         description: 'Replace all data (full refresh)'
         type: boolean
         default: false
+      ieso_start:
+        description: 'Backfill IESO history from this date (YYYY-MM-DD, e.g. 2010-01-01). Empty = incremental.'
+        required: false
+        default: ''
+
+# Every job that rewrites the data branch shares one queue so runs cannot race.
+concurrency:
+  group: data-branch
+  cancel-in-progress: false
 
 jobs:
   test:

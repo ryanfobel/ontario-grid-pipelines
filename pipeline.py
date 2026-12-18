@@ -49,7 +49,9 @@ def is_fresh(source: str) -> bool:
     return False
 
 
-def run_dlt(sources: list[str], full_refresh: bool = False) -> None:
+def run_dlt(
+    sources: list[str], full_refresh: bool = False, ieso_start: str | None = None
+) -> None:
     pipeline = dlt.pipeline(
         pipeline_name="ontario_grid",
         destination=dlt.destinations.duckdb(DB_PATH),
@@ -63,11 +65,12 @@ def run_dlt(sources: list[str], full_refresh: bool = False) -> None:
         "oeb": oeb_source,
     }
     for name in sources:
-        if not full_refresh and is_fresh(name):
+        backfill = name == "ieso" and ieso_start
+        if not full_refresh and not backfill and is_fresh(name):
             print(f"⊘ Skipping {name} — data is less than {FRESHNESS_THRESHOLD[name]} old")
             continue
         print(f"→ Running {name} source")
-        source = source_map[name]()
+        source = source_map[name](start=ieso_start) if backfill else source_map[name]()
         # Freeze schema: unexpected new columns or data types raise an error
         # rather than silently altering the table. Evolve intentionally.
         source.schema_contract = {"columns": "freeze", "data_type": "freeze"}
@@ -92,9 +95,14 @@ if __name__ == "__main__":
         help="Which sources to run (default: all)",
     )
     parser.add_argument("--full-refresh", action="store_true", help="Replace all data")
+    parser.add_argument(
+        "--ieso-start",
+        metavar="YYYY-MM-DD",
+        help="Backfill IESO history from this date (2010-01-01 for everything)",
+    )
     parser.add_argument("--skip-dbt", action="store_true", help="Skip dbt transforms")
     args = parser.parse_args()
 
-    run_dlt(args.sources, args.full_refresh)
+    run_dlt(args.sources, args.full_refresh, args.ieso_start)
     if not args.skip_dbt:
         run_dbt()

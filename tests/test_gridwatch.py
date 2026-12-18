@@ -47,19 +47,24 @@ class TestValidateReading:
         "ontario_demand_mw": 16000.0,
         "total_emissions_tonnes": 700.0,
         "co2e_intensity_gco2_per_kwh": 36.0,
+        "timestamp": "2026-12-18T05:00:00+00:00",
     }
+    NOW = __import__("datetime").datetime(
+        2026, 12, 18, 6, 20, tzinfo=__import__("datetime").timezone.utc)
 
     def test_complete_reading_passes(self):
-        _validate_reading(self.GOOD)
+        _validate_reading(self.GOOD, now=self.NOW)
 
-    @pytest.mark.parametrize("field", list(GOOD))
+    @pytest.mark.parametrize("field", [
+        "power_generated_mw", "ontario_demand_mw",
+        "total_emissions_tonnes", "co2e_intensity_gco2_per_kwh"])
     def test_missing_field_raises(self, field):
         with pytest.raises(IncompleteReadingError, match=field):
-            _validate_reading({**self.GOOD, field: None})
+            _validate_reading({**self.GOOD, field: None}, now=self.NOW)
 
     def test_zero_generation_raises(self):
         with pytest.raises(IncompleteReadingError, match="Implausible"):
-            _validate_reading({**self.GOOD, "power_generated_mw": 0.0})
+            _validate_reading({**self.GOOD, "power_generated_mw": 0.0}, now=self.NOW)
 
 
 class TestTimeutil:
@@ -91,3 +96,20 @@ class TestTimeutil:
         from pipelines.timeutil import to_utc_iso
         with pytest.raises(ValueError):
             to_utc_iso(datetime.datetime(2026, 1, 1), "mars")
+
+
+class TestReadingPlausibility:
+    NOW = __import__("datetime").datetime(2026, 12, 18, 6, 20, tzinfo=__import__("datetime").timezone.utc)
+    GOOD = {**TestValidateReading.GOOD, "timestamp": "2026-12-18T04:00:00+00:00"}
+
+    def test_recent_reading_passes(self):
+        _validate_reading(self.GOOD, now=self.NOW)
+
+    def test_future_dated_reading_rejected(self):
+        # The page once showed a day-ahead date: 04:00Z on the 19th scraped at 06:20Z on the 18th.
+        with pytest.raises(IncompleteReadingError, match="implausible"):
+            _validate_reading({**self.GOOD, "timestamp": "2026-12-19T04:00:00+00:00"}, now=self.NOW)
+
+    def test_stale_reading_rejected(self):
+        with pytest.raises(IncompleteReadingError, match="implausible"):
+            _validate_reading({**self.GOOD, "timestamp": "2026-12-17T04:00:00+00:00"}, now=self.NOW)

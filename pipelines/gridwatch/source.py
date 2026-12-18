@@ -124,11 +124,18 @@ def _scrape(driver: webdriver.Chrome) -> dict:
     return record
 
 
-def _validate_reading(record: dict) -> None:
-    """Raise IncompleteReadingError if the summary totals were not populated.
+# The page normally shows an hour that is ~2 h old; allow generous slack either way.
+MAX_READING_AGE = dt.timedelta(hours=12)
+MAX_READING_AHEAD = dt.timedelta(hours=1)
+
+
+def _validate_reading(record: dict, now: dt.datetime | None = None) -> None:
+    """Raise IncompleteReadingError if the reading looks incomplete or mis-dated.
 
     The totals block can render after the per-fuel block; reading it too early
-    yields None (or 0 generation). Raising lets the retry reload the page.
+    yields None (or 0 generation). The page has also shown a date a day ahead
+    (a reading stamped ~22 h in the future was once stored). Raising lets the
+    retry reload the page.
     """
     missing = [f for f, _ in _SUMMARY_TEXT_FIELDS.values() if record.get(f) is None]
     if missing:
@@ -136,6 +143,12 @@ def _validate_reading(record: dict) -> None:
     if record["power_generated_mw"] <= 0:
         raise IncompleteReadingError(
             f"Implausible power_generated_mw={record['power_generated_mw']}"
+        )
+    now = now or dt.datetime.now(dt.timezone.utc)
+    reading = dt.datetime.fromisoformat(record["timestamp"])
+    if not now - MAX_READING_AGE <= reading <= now + MAX_READING_AHEAD:
+        raise IncompleteReadingError(
+            f"Reading time {record['timestamp']} is implausible relative to now ({now:%Y-%m-%dT%H:%MZ})"
         )
 
 
