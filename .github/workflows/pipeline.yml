@@ -109,6 +109,7 @@ jobs:
         run: |
           SOURCES="${{ steps.sources.outputs.sources }}"
           FULL_REFRESH="${{ github.event.inputs.full_refresh }}"
+          IESO_START="${{ github.event.inputs.ieso_start }}"
 
           echo "=== Pipeline Run: ${{ steps.sources.outputs.mode }} ==="
           echo "Sources: $SOURCES"
@@ -118,7 +119,8 @@ jobs:
             echo ""
             echo "--- Processing: $SOURCE ---"
             python pipeline.py --sources $SOURCE --skip-dbt \
-              $( [ "$FULL_REFRESH" = "true" ] && echo "--full-refresh" ) || \
+              $( [ "$FULL_REFRESH" = "true" ] && echo "--full-refresh" ) \
+              $( [ "$SOURCE" = "ieso" ] && [ -n "$IESO_START" ] && echo "--ieso-start $IESO_START" ) || \
               echo "⚠️  WARNING: source $SOURCE failed, continuing"
           done
 

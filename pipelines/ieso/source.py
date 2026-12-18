@@ -8,7 +8,7 @@ Three data paths, unified into a single incremental resource:
 
   2019-01–04     GOC-2019-Jan-April.ashx — same Excel format.
 
-  2019-05+       Monthly fuel-mix CSVs (.../fuel-mix/YYYYMM.csv) —
+  2019-05+       Monthly generator output reports (reports.ieso.ca) —
                  already aggregated by fuel type, no plant mapping needed.
 
 On first run (or --full-refresh) the entire history from 2010 is loaded.
@@ -29,8 +29,11 @@ import requests
 from pipelines.retry_utils import retry_http_request
 from pipelines.timeutil import to_utc_iso
 
-FUEL_MIX_URL = (
-    "https://www.ieso.ca/-/media/Files/IESO/Power-Data/fuel-mix/{year}{month:02d}.csv"
+# Monthly plant-level report (2019-05+): one row per generator/day/measurement with
+# 24 hourly columns and a Fuel Type column, so fuel totals need no plant mapping.
+GEN_OUTPUT_URL = (
+    "http://reports.ieso.ca/public/GenOutputCapabilityMonth/"
+    "PUB_GenOutputCapabilityMonth_{year}{month:02d}.csv"
 )
 GOC_EXCEL_URL = (
     "https://ieso.ca/-/media/Files/IESO/Power-Data/data-directory/GOC-{year}.ashx"
@@ -44,8 +47,8 @@ XML_DAILY_URL = (
 XML_NS = "{http://www.theIMO.com/schema}"
 
 FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"]
-# Columns present in the 2019-05+ fuel-mix CSV (no "other" category)
-CSV_FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "total"]
+_REPORT_FUELS = {"NUCLEAR": "nuclear", "GAS": "gas", "HYDRO": "hydro",
+                 "WIND": "wind", "SOLAR": "solar", "BIOFUEL": "biofuel"}
 
 
 @dlt.source(name="ieso")
@@ -68,7 +71,8 @@ def ieso_source(start: str | None = None) -> dlt.SourceReference:
 
 
 # Declared explicitly so every column exists even when a source never populates it
-# (the fuel-mix CSV has no "other"; stg_ieso_generation reads it unconditionally).
+# (the monthly report only yields "other" for unknown fuel types; stg_ieso_generation
+# reads it unconditionally).
 _COLUMNS = {
     "timestamp": {"data_type": "timestamp", "nullable": False},
     **{f: {"data_type": "double"} for f in FUEL_COLS},
@@ -84,7 +88,7 @@ _COLUMNS = {
 def ieso_generation(
     updated_at: dlt.sources.incremental[str] = dlt.sources.incremental(
         "timestamp",
-        # Default start: 2019-05 (fuel-mix CSV available, no large Excel downloads).
+        # Default start: 2019-05 (monthly reports available, no large Excel downloads).
         # To backfill 2010-2018 run migrate_historical.py or set initial_value to
         # "2010-01-01T00:00:00" and trigger a --full-refresh.
         initial_value="2019-05-01T00:00:00",
@@ -113,7 +117,7 @@ def ieso_generation(
                 max(start, date(2019, 1, 1)), min(end, date(2019, 4, 30)),
             )
 
-    # ── 2019-05+: fuel-mix CSV ─────────────────────────────────────────────
+    # ── 2019-05+: monthly generator output report ──────────────────────────
     csv_start = date(max(start.year, 2019), 5 if start < date(2019, 5, 1) else start.month, 1)
     if start >= date(2019, 5, 1):
         csv_start = date(start.year, start.month, 1)
@@ -122,7 +126,7 @@ def ieso_generation(
 
     cursor = csv_start
     while cursor <= end:
-        yield from _yield_from_csv(cursor.year, cursor.month)
+        yield from _yield_from_monthly_report(cursor.year, cursor.month)
         cursor = _next_month(cursor)
 
 
@@ -264,30 +268,54 @@ def _fetch_csv(url: str, timeout: int = 30) -> requests.Response:
     return response
 
 
-def _yield_from_csv(year: int, month: int) -> Iterator[dict]:
-    url = FUEL_MIX_URL.format(year=year, month=month)
+def _yield_from_monthly_report(year: int, month: int) -> Iterator[dict]:
+    """Hourly fuel totals for one month from IESO's generator output report.
+
+    Sums the ``Output`` rows by fuel type. IESO times are hour-ending EST, so
+    ``Hour N`` starts at ``N-1`` EST. Hours no generator reported (e.g. the future
+    part of the current month) are skipped rather than emitted as zeros.
+    """
+    url = GEN_OUTPUT_URL.format(year=year, month=month)
     try:
         r = _fetch_csv(url)
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else "?"
-        print(f"IESO: {year}-{month:02d} fuel-mix CSV unavailable (HTTP {status}): {url}")
+        print(f"IESO: {year}-{month:02d} generator report unavailable (HTTP {status}): {url}")
         return
     except requests.RequestException as exc:
-        print(f"IESO: {year}-{month:02d} fuel-mix CSV request failed: {exc}")
+        print(f"IESO: {year}-{month:02d} generator report request failed: {exc}")
         return
 
-    df = pd.read_csv(io.StringIO(r.text))
-    df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_", regex=False)
-    df["timestamp"] = (
-        pd.to_datetime(df["date"]) + pd.to_timedelta(df["hour"].astype(int) - 1, unit="h")
-    ).map(lambda t: to_utc_iso(t.to_pydatetime(), "est_fixed"))
+    lines = r.text.splitlines()
+    # A few "\\Report name" preamble lines precede the header.
+    start = next((i for i, ln in enumerate(lines) if ln.startswith("Delivery Date")), None)
+    if start is None:
+        print(f"IESO: {year}-{month:02d} report has no header row (got {lines[:1]!r}): {url}")
+        return
+    df = pd.read_csv(io.StringIO("\n".join(lines[start:])), index_col=False, low_memory=False)
+    out = df[df["Measurement"] == "Output"].copy()
+    hour_cols = [c for c in out.columns if c.startswith("Hour ")]
+    # Some cells are blank or non-numeric; those generators simply did not report.
+    out[hour_cols] = out[hour_cols].apply(pd.to_numeric, errors="coerce")
+    out["fuel"] = out["Fuel Type"].str.upper().map(_REPORT_FUELS).fillna("other")
 
-    for row in df.itertuples(index=False):
-        yield {
-            "timestamp": row.timestamp,
-            **{col: getattr(row, col, None) for col in CSV_FUEL_COLS if hasattr(row, col)},
-            "other": None,
-        }
+    totals = out.groupby(["Delivery Date", "fuel"])[hour_cols].sum(min_count=1)
+    reported = out.groupby("Delivery Date")[hour_cols].count().gt(0)
+    for day in sorted(out["Delivery Date"].unique()):
+        for col in hour_cols:
+            if not reported.loc[day, col]:
+                continue
+            hour = int(col.split()[1])
+            fuels = {f: 0.0 for f in FUEL_COLS if f != "total"}
+            for fuel in fuels:
+                if (day, fuel) in totals.index and pd.notna(totals.loc[(day, fuel), col]):
+                    fuels[fuel] = float(totals.loc[(day, fuel), col])
+            naive = dt.datetime.fromisoformat(str(day)) + dt.timedelta(hours=hour - 1)
+            yield {
+                "timestamp": to_utc_iso(naive, "est_fixed"),
+                **fuels,
+                "total": sum(fuels.values()),
+            }
 
 
 def _next_month(d: date) -> date:

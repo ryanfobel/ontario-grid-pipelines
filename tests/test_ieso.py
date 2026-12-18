@@ -1,6 +1,7 @@
 """Tests for IESO source parsing logic."""
 import io
 from datetime import date
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -9,59 +10,89 @@ import pytest
 from pipelines.ieso.source import (
     _infer_fuel_from_name,
     _next_month,
-    _yield_from_csv,
+    _yield_from_monthly_report,
     _yield_from_excel,
 )
 
-# Minimal fuel-mix CSV matching the real IESO format
-SAMPLE_FUEL_MIX_CSV = """\
-Date,Hour,Nuclear,Gas,Hydro,Wind,Solar,Biofuel,Total
-2024-06-01,1,10000,2000,3000,1500,0,50,16550
-2024-06-01,2,10000,1800,2900,1600,0,50,16350
-2024-06-01,3,10000,1700,2800,1700,0,50,16250
-"""
+FIXTURE = Path(__file__).parent / "fixtures" / "ieso_gen_output_capability_month_sample.csv"
 
 
-class TestFuelMixCsvParsing:
-    def test_yields_correct_number_of_rows(self):
-        with patch("pipelines.ieso.source.requests.get") as mock_get:
-            mock_get.return_value = MagicMock(
-                ok=True, text=SAMPLE_FUEL_MIX_CSV, status_code=200
-            )
-            mock_get.return_value.raise_for_status = lambda: None
-            rows = list(_yield_from_csv(2024, 6))
-        assert len(rows) == 3
+def _report(text: str):
+    """requests.get stand-in returning ``text`` for any URL."""
+    resp = MagicMock(ok=True, text=text, status_code=200)
+    resp.raise_for_status = lambda: None
+    return patch("pipelines.ieso.source.requests.get", return_value=resp)
 
-    def test_timestamp_format(self):
-        with patch("pipelines.ieso.source.requests.get") as mock_get:
-            mock_get.return_value = MagicMock(
-                ok=True, text=SAMPLE_FUEL_MIX_CSV, status_code=200
-            )
-            mock_get.return_value.raise_for_status = lambda: None
-            rows = list(_yield_from_csv(2024, 6))
-        assert rows[0]["timestamp"] == "2024-06-01T05:00:00+00:00"
-        assert rows[1]["timestamp"] == "2024-06-01T06:00:00+00:00"
 
-    def test_fuel_columns_present(self):
-        with patch("pipelines.ieso.source.requests.get") as mock_get:
-            mock_get.return_value = MagicMock(
-                ok=True, text=SAMPLE_FUEL_MIX_CSV, status_code=200
-            )
-            mock_get.return_value.raise_for_status = lambda: None
-            rows = list(_yield_from_csv(2024, 6))
-        row = rows[0]
-        assert row["nuclear"] == pytest.approx(10000)
-        assert row["gas"] == pytest.approx(2000)
-        assert row["total"] == pytest.approx(16550)
+class TestMonthlyReportParsing:
+    """Real-format excerpt of PUB_GenOutputCapabilityMonth_202501.csv (2 days, 6 generators)."""
+
+    def _rows(self):
+        with _report(FIXTURE.read_text()):
+            return list(_yield_from_monthly_report(2025, 1))
+
+    def test_one_row_per_reported_hour(self):
+        assert len(self._rows()) == 48
+
+    def test_hour_ending_est_becomes_utc_hour_start(self):
+        rows = self._rows()
+        assert rows[0]["timestamp"] == "2025-01-01T05:00:00+00:00"     # Hour 1 = 00:00 EST
+        assert rows[23]["timestamp"] == "2025-01-02T04:00:00+00:00"    # Hour 24 = 23:00 EST
+
+    def test_fuel_totals_sum_output_rows_only(self):
+        """Hour 1 of 2025-01-01: hydro is ABKENORA's Output (13), not its Capability (11)."""
+        row = self._rows()[0]
+        assert row["hydro"] == pytest.approx(13)
+        assert row["nuclear"] == pytest.approx(
+            sum(float(v) for v in self._fixture_output("NUCLEAR", "2025-01-01")[0:1]))
+        assert row["total"] == pytest.approx(sum(
+            row[f] for f in ("nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other")))
+
+    def _fixture_output(self, fuel, day):
+        out = []
+        for line in FIXTURE.read_text().splitlines()[4:]:
+            f = line.split(",")
+            if f[0] == day and f[2] == fuel and f[3] == "Output":
+                out.append(f[4])           # Hour 1
+        return out
+
+    def test_all_fuel_columns_present(self):
+        row = self._rows()[0]
+        assert {"nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"} <= set(row)
+        assert row["other"] == 0.0
+
+    def test_unreported_hours_are_skipped_not_zero(self):
+        text = FIXTURE.read_text().splitlines()
+        header = text[3].split(",")
+        blank_hour = header.index("Hour 24")
+        patched = text[:4]
+        for line in text[4:]:
+            f = line.split(",")
+            if f[3] == "Output":
+                f[blank_hour] = ""          # nobody reported Hour 24
+            patched.append(",".join(f))
+        with _report("\n".join(patched)):
+            rows = list(_yield_from_monthly_report(2025, 1))
+        assert len(rows) == 46             # Hour 24 missing on both days
+
+    def test_non_numeric_cells_are_tolerated(self):
+        text = FIXTURE.read_text().replace(",Output,13,", ",Output, ,", 1)
+        with _report(text):
+            rows = list(_yield_from_monthly_report(2025, 1))
+        assert len(rows) == 48
 
     def test_http_error_yields_nothing(self):
         import requests
         with patch("pipelines.ieso.source.requests.get") as mock_get:
             resp = MagicMock(status_code=403)
-            resp.raise_for_status.side_effect = requests.HTTPError("403")
+            resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
             mock_get.return_value = resp
-            rows = list(_yield_from_csv(2024, 6))
-        assert rows == []
+            assert list(_yield_from_monthly_report(2025, 1)) == []
+
+    def test_html_error_page_is_reported_not_crashed(self, capsys):
+        with _report("<html><body>Access denied</body></html>"):
+            assert list(_yield_from_monthly_report(2025, 1)) == []
+        assert "no header row" in capsys.readouterr().out
 
 
 class TestFuelInference:
@@ -177,14 +208,14 @@ class TestReingest:
             resp = MagicMock(status_code=403)
             resp.raise_for_status.side_effect = requests.HTTPError(response=resp)
             mock_get.return_value = resp
-            assert list(_yield_from_csv(2024, 6)) == []
+            assert list(_yield_from_monthly_report(2024, 6)) == []
         assert "HTTP 403" in capsys.readouterr().out
 
     def test_pre_2019_skipped_when_plant_mapping_unavailable(self, capsys):
         from pipelines.ieso import source as src
         with patch.object(src, "_get_plant_fuel_mapping", return_value={}), \
                 patch.object(src, "_yield_from_excel") as excel, \
-                patch.object(src, "_yield_from_csv", return_value=iter(())):
+                patch.object(src, "_yield_from_monthly_report", return_value=iter(())):
             list(src.ieso_source(start="2010-01-01"))
         excel.assert_not_called()
         assert "skipping pre-2019" in capsys.readouterr().out
@@ -207,7 +238,7 @@ class TestReingest:
         db = tmp_path / "t.duckdb"
         pipe = dlt.pipeline("t", destination=dlt.destinations.duckdb(str(db)),
                             dataset_name="raw", pipelines_dir=str(tmp_path / "p"))
-        with patch.object(src, "_yield_from_csv", side_effect=fake_csv):
+        with patch.object(src, "_yield_from_monthly_report", side_effect=fake_csv):
             pipe.run(src.ieso_source(start="2024-06-01"))
         con = duckdb.connect(str(db), read_only=True)
         cols = dict(con.execute(
@@ -236,7 +267,7 @@ class TestReingest:
         db = tmp_path / "t.duckdb"
         pipe = dlt.pipeline("t2", destination=dlt.destinations.duckdb(str(db)),
                             dataset_name="raw", pipelines_dir=str(tmp_path / "p"))
-        with patch.object(src, "_yield_from_csv", side_effect=fake_csv):
+        with patch.object(src, "_yield_from_monthly_report", side_effect=fake_csv):
             pipe.run(src.ieso_source(start="2024-07-01"))        # cursor now at July
             pipe.run(src.ieso_source(start="2024-06-01"))        # explicit backfill of June
         con = duckdb.connect(str(db), read_only=True)
