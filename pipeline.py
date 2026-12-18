@@ -2,13 +2,13 @@
 """Ontario grid data pipeline — orchestrates dlt extraction and dbt transforms."""
 import argparse
 import subprocess
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import dlt
 import duckdb
 
 from pipelines.gridwatch import gridwatch_source
-from pipelines.ieso import ieso_source
+from pipelines.ieso import ieso_source, load_gas_output
 from pipelines.oeb import oeb_source
 
 DB_PATH = "ontario_grid.duckdb"
@@ -49,6 +49,15 @@ def is_fresh(source: str) -> bool:
     return False
 
 
+def _load_ieso_gas_output(ieso_start: str | None) -> None:
+    """Gas-plant hourly output (for CO2e estimates). Loaded directly, not through dlt, to
+    keep it compact; a failure here must not fail the fuel-total load."""
+    try:
+        load_gas_output(DB_PATH, date.fromisoformat(ieso_start[:10]) if ieso_start else None)
+    except Exception as exc:
+        print(f"⚠ IESO gas output load failed: {exc}")
+
+
 def run_dlt(
     sources: list[str], full_refresh: bool = False, ieso_start: str | None = None
 ) -> None:
@@ -76,6 +85,8 @@ def run_dlt(
         source.schema_contract = {"columns": "freeze", "data_type": "freeze"}
         load_info = pipeline.run(source, write_disposition=disposition)
         print(load_info)
+        if name == "ieso":
+            _load_ieso_gas_output(ieso_start)
 
 
 def run_dbt() -> None:

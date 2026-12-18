@@ -17,6 +17,7 @@ Incremental runs fetch only new months.
 """
 from __future__ import annotations
 
+import functools
 import io
 import xml.etree.ElementTree as ET
 import datetime as dt
@@ -269,12 +270,12 @@ def _fetch_csv(url: str, timeout: int = 30) -> requests.Response:
     return response
 
 
-def _yield_from_monthly_report(year: int, month: int) -> Iterator[dict]:
-    """Hourly fuel totals for one month from IESO's generator output report.
+@functools.lru_cache(maxsize=2)
+def read_monthly_report(year: int, month: int) -> pd.DataFrame | None:
+    """One month's generator ``Output`` rows with numeric ``Hour 1..24`` columns and a
+    normalised ``fuel`` column, or None (reported loudly) if it cannot be read.
 
-    Sums the ``Output`` rows by fuel type. IESO times are hour-ending EST, so
-    ``Hour N`` starts at ``N-1`` EST. Hours no generator reported (e.g. the future
-    part of the current month) are skipped rather than emitted as zeros.
+    Cached so the fuel-total resource and the gas-plant loader share one fetch.
     """
     url = GEN_OUTPUT_URL.format(year=year, month=month)
     try:
@@ -282,24 +283,37 @@ def _yield_from_monthly_report(year: int, month: int) -> Iterator[dict]:
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else "?"
         print(f"IESO: {year}-{month:02d} generator report unavailable (HTTP {status}): {url}")
-        return
+        return None
     except requests.RequestException as exc:
         print(f"IESO: {year}-{month:02d} generator report request failed: {exc}")
-        return
+        return None
 
     lines = r.text.splitlines()
     # A few "\\Report name" preamble lines precede the header.
     start = next((i for i, ln in enumerate(lines) if ln.startswith("Delivery Date")), None)
     if start is None:
         print(f"IESO: {year}-{month:02d} report has no header row (got {lines[:1]!r}): {url}")
-        return
+        return None
     df = pd.read_csv(io.StringIO("\n".join(lines[start:])), index_col=False, low_memory=False)
     out = df[df["Measurement"] == "Output"].copy()
     hour_cols = [c for c in out.columns if c.startswith("Hour ")]
     # Some cells are blank or non-numeric; those generators simply did not report.
     out[hour_cols] = out[hour_cols].apply(pd.to_numeric, errors="coerce")
     out["fuel"] = out["Fuel Type"].str.upper().map(_REPORT_FUELS).fillna("other")
+    return out
 
+
+def _yield_from_monthly_report(year: int, month: int) -> Iterator[dict]:
+    """Hourly fuel totals for one month from IESO's generator output report.
+
+    Sums the ``Output`` rows by fuel type. IESO times are hour-ending EST, so
+    ``Hour N`` starts at ``N-1`` EST. Hours no generator reported (e.g. the future
+    part of the current month) are skipped rather than emitted as zeros.
+    """
+    out = read_monthly_report(year, month)
+    if out is None:
+        return
+    hour_cols = [c for c in out.columns if c.startswith("Hour ")]
     totals = out.groupby(["Delivery Date", "fuel"])[hour_cols].sum(min_count=1)
     reported = out.groupby("Delivery Date")[hour_cols].count().gt(0)
     for day in sorted(out["Delivery Date"].unique()):

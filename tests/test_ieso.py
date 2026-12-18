@@ -11,10 +11,19 @@ from pipelines.ieso.source import (
     _infer_fuel_from_name,
     _next_month,
     _yield_from_monthly_report,
+    read_monthly_report,
     _yield_from_excel,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ieso_gen_output_capability_month_sample.csv"
+
+
+@pytest.fixture(autouse=True)
+def _clear_report_cache():
+    """read_monthly_report is cached per (year, month); tests reuse months with different data."""
+    read_monthly_report.cache_clear()
+    yield
+    read_monthly_report.cache_clear()
 
 
 def _report(text: str):
