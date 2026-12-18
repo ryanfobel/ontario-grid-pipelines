@@ -2,8 +2,7 @@
 
 State handled: tables holding naive wall-clock TIMESTAMPs after the earlier
 Eastern fix (marker ``tz_eastern_v1``). Gridwatch rows are Eastern wall-clock with
-DST; IESO rows are Eastern *Standard* Time wall-clock (UTC-5, no DST). Each table
-is converted to TIMESTAMPTZ (UTC) and the marker ``tz_utc_v2`` is recorded.
+DST. The table is converted to TIMESTAMPTZ (UTC) and the marker ``tz_utc_v2`` is recorded.
 Tables already TIMESTAMPTZ are left alone, so it is safe to re-run.
 
 Rows lost to the earlier wall-clock fall-back collapse are only recovered by
@@ -20,10 +19,10 @@ import duckdb
 
 MARKER = "tz_utc_v2"
 PRIOR_MARKER = "tz_eastern_v1"
-# table → SQL turning the stored naive wall-clock into a UTC instant
+# table → SQL turning the stored naive wall-clock into a UTC instant. IESO history is
+# intentionally absent: it is loaded straight from IESO by the pipeline (see odc-g6x).
 CONVERSIONS = {
     "gridwatch_readings_historical": "timestamp::TIMESTAMP AT TIME ZONE 'America/Toronto'",
-    "ieso_generation_historical": "(timestamp::TIMESTAMP + INTERVAL 5 HOUR) AT TIME ZONE 'UTC'",
 }
 
 

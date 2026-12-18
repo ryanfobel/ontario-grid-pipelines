@@ -8,11 +8,12 @@ Three data paths, unified into a single incremental resource:
 
   2019-01–04     GOC-2019-Jan-April.ashx — same Excel format.
 
-  2019-05+       Monthly generator output reports (reports.ieso.ca) —
-                 already aggregated by fuel type, no plant mapping needed.
+  2019-05+       Monthly generator output reports (reports.ieso.ca):
+                 plant-level rows with a Fuel Type column, summed by fuel (no plant
+                 mapping needed). IESO times are hour-ending EST.
 
-On first run (or --full-refresh) the entire history from 2010 is loaded.
-On incremental runs only new months are fetched.
+Run with --ieso-start 2010-01-01 to backfill the entire history from 2010.
+Incremental runs fetch only new months.
 """
 from __future__ import annotations
 

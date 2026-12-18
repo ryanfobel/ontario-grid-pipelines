@@ -2,8 +2,12 @@
 
 Sources report hour-starting wall-clock times under different conventions:
 
-* ``"eastern"``  — local Eastern time with DST (Gridwatch's page and CSVs).
+* ``"eastern"``  — local Eastern time with DST (the Gridwatch page).
 * ``"est_fixed"`` — Eastern *Standard* Time all year, no DST (IESO reports).
+
+Both were verified against each other: live Gridwatch readings equal the matching IESO
+hour exactly in winter and in summer only under these two rules. (ontario-grid-data's
+scraper assumed Gridwatch was fixed EST, so its summer timestamps are an hour late.)
 
 ``to_utc_iso`` applies the source's rule and emits ISO 8601 with a ``+00:00``
 offset, so the loaded TIMESTAMPTZ value never depends on a session timezone and

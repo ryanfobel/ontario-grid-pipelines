@@ -14,23 +14,17 @@ from __future__ import annotations
 import argparse
 import io
 import sys
-import xml.etree.ElementTree as ET
-from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
 import duckdb
+import numpy as np
 import pandas as pd
 import requests
 
 DB_PATH = "ontario_grid.duckdb"
-XML_DAILY_URL = (
-    "http://reports.ieso.ca/public/GenOutputCapability/PUB_GenOutputCapability_{date}.xml"
-)
-XML_NS = "{http://www.theIMO.com/schema}"
 
 RAW_BASE = "https://raw.githubusercontent.com/ryanfobel/ontario-grid-data/main/data/clean"
-IESO_YEARS = list(range(2010, 2027))
 OEB_RATE_FILES = [
     "Tiered rates.csv",
     "Time-of-Use (TOU) rates.csv",
@@ -60,25 +54,24 @@ GRIDWATCH_COL_MAP = {
     "CO2e Intensity (g/kWh)":  "co2e_intensity_gco2_per_kwh",
 }
 
-IESO_FUEL_COLS = ["nuclear", "gas", "hydro", "wind", "solar", "biofuel", "other", "total"]
 
 
 def _gridwatch_to_utc(idx: pd.Index) -> pd.Index:
-    """Gridwatch's CSV index carries exact UTC offsets → UTC ISO 8601 strings."""
-    return pd.to_datetime(idx, utc=True).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    """Old-repo Gridwatch labels → true UTC instants.
 
-
-def _ieso_label_to_utc(idx: pd.Index) -> pd.Index:
-    """IESO reports are Eastern *Standard* Time all year (no DST).
-
-    ontario-grid-data labelled those wall-clock hours with a DST-aware offset
-    (-04:00 in summer), so the offset is wrong for half the year. Keep only the
-    wall-clock digits and treat them as UTC-5. (Verified: Gridwatch emissions vs
-    IESO gas output align at zero shift in winter and -1 h in summer under the
-    old labels.)
+    The page shows local Eastern time with DST (verified: live readings match IESO
+    exactly only under that reading). ontario-grid-data's scraper treated those
+    times as fixed EST (``tz_localize(-5 h)``), so each label's instant is the page
+    time + 5 h. In summer that is an hour late. Recover the page wall clock by
+    subtracting 5 h, then localize it as Eastern with DST. Repeated fall-back hours
+    resolve to the first (EDT) occurrence and are de-duplicated by the caller.
     """
-    wall = pd.to_datetime(pd.Index(idx).astype(str).str[:19])
-    return (wall + pd.Timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    wall = (pd.to_datetime(idx, utc=True) - pd.Timedelta(hours=5)).tz_localize(None)
+    utc = wall.tz_localize(
+        "America/Toronto", ambiguous=np.ones(len(wall), dtype=bool),
+        nonexistent="shift_forward",
+    ).tz_convert("UTC")
+    return utc.strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
 def _fetch_csv(url: str) -> pd.DataFrame | None:
@@ -89,54 +82,6 @@ def _fetch_csv(url: str) -> pd.DataFrame | None:
     except requests.HTTPError as e:
         print(f"  Warning: {url} → {e}", file=sys.stderr)
         return None
-
-
-# ── Plant→fuel mapping ────────────────────────────────────────────────────
-
-def get_plant_fuel_mapping() -> dict[str, str]:
-    print("  Fetching plant→fuel mapping from IESO XML...")
-    for days_back in range(1, 10):
-        target = (date.today() - timedelta(days=days_back)).strftime("%Y%m%d")
-        url = XML_DAILY_URL.format(date=target)
-        try:
-            r = requests.get(url, timeout=30)
-            if r.ok:
-                root = ET.fromstring(r.text)
-                generators = (
-                    root.find(f"{XML_NS}IMODocBody")
-                    .find(f"{XML_NS}Generators")
-                    .findall(f"{XML_NS}Generator")
-                )
-                mapping = {
-                    gen.find(f"{XML_NS}GeneratorName").text.strip().upper():
-                        gen.find(f"{XML_NS}FuelType").text.lower()
-                    for gen in generators
-                }
-                print(f"  Got {len(mapping)} generators from {target}")
-                return mapping
-        except requests.RequestException:
-            continue
-    print("  Warning: XML fetch failed; using name inference only", file=sys.stderr)
-    return {}
-
-
-def infer_fuel_from_name(name: str) -> str:
-    n = name.lower()
-    if any(k in n for k in ("nuclear", "pickering", "darlington", "bruce")):
-        return "nuclear"
-    if "wind" in n:
-        return "wind"
-    if any(k in n for k in ("solar", " pv")):
-        return "solar"
-    if any(k in n for k in ("biofuel", "biomass", "bio fuel")):
-        return "biofuel"
-    if any(k in n for k in ("beck", "niagara falls", "hydro", "lac ", "chenaux",
-                             "madawaska", "des joachims", "saunders", "arnprior",
-                             "queenston", "ottawa river")):
-        return "hydro"
-    if any(k in n for k in ("gas", "cogen", "ccgt", "lennox", " gu ")):
-        return "gas"
-    return "other"
 
 
 # ── Gridwatch ─────────────────────────────────────────────────────────────
@@ -176,65 +121,15 @@ def migrate_gridwatch(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> 
     print(f"  gridwatch: {len(df):,} rows")
 
 
-# ── IESO plant-level → fuel-type aggregation ──────────────────────────────
+# ── IESO ──────────────────────────────────────────────────────────────────
 
 def migrate_ieso(con: duckdb.DuckDBPyConnection, data_dir: Path | None) -> None:
-    mapping = get_plant_fuel_mapping()
-    if not mapping:
-        # ieso.ca is blocked from some IPs; name inference alone would silently
-        # degrade (and, below, replace) good history.
-        print("  Skipping IESO — plant→fuel mapping unavailable", file=sys.stderr)
-        return
-    rows: list[dict] = []
+    """IESO history is no longer migrated from ontario-grid-data.
 
-    for year in IESO_YEARS:
-        if data_dir:
-            path = data_dir / "clean" / "ieso.ca" / "hourly" / "output" / f"{year}.csv"
-            if not path.exists():
-                continue
-            df = pd.read_csv(path, index_col=0, low_memory=False)
-        else:
-            url = f"{RAW_BASE}/ieso.ca/hourly/output/{year}.csv"
-            print(f"  Fetching IESO {year}")
-            df = _fetch_csv(url)
-            if df is None:
-                continue
-
-        df.index = _ieso_label_to_utc(df.index)
-        df.columns = df.columns.str.strip()
-        gen_cols = [c for c in df.columns if c.upper() != "TOTAL"]
-
-        for ts, row in df.iterrows():
-            fuel_totals: dict[str, float] = {k: 0.0 for k in IESO_FUEL_COLS if k != "total"}
-            for gen in gen_cols:
-                val = row.get(gen)
-                if pd.isna(val) or (isinstance(val, str) and not val.strip()):
-                    continue
-                fuel = mapping.get(gen.strip().upper()) or infer_fuel_from_name(gen)
-                fuel_totals[fuel if fuel in fuel_totals else "other"] += float(val)
-            total_col = next((c for c in df.columns if c.upper() == "TOTAL"), None)
-            total_val = row.get(total_col) if total_col else None
-            total = float(total_val) if total_val is not None and pd.notna(total_val) else sum(fuel_totals.values())
-            rows.append({"timestamp": ts, **fuel_totals, "total": total})
-
-    if not rows:
-        print("  IESO: no rows found")
-        return
-
-    result = pd.DataFrame(rows).drop_duplicates(subset=["timestamp"])
-    con.execute("CREATE SCHEMA IF NOT EXISTS raw")
-    # Historical tables are a full snapshot: rebuild so re-runs correct earlier loads.
-    con.execute("DROP TABLE IF EXISTS raw.ieso_generation_historical")
-    con.execute("""
-        CREATE TABLE raw.ieso_generation_historical AS
-        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM result WHERE 1=0
-    """)
-    con.execute("""
-        INSERT INTO raw.ieso_generation_historical BY NAME
-        SELECT timestamp::TIMESTAMPTZ AS timestamp, * EXCLUDE (timestamp) FROM result
-        WHERE timestamp::TIMESTAMPTZ NOT IN (SELECT timestamp FROM raw.ieso_generation_historical)
-    """)
-    print(f"  IESO: {len(result):,} rows from {IESO_YEARS[0]}–{IESO_YEARS[-1]}")
+    The pipeline fetches it from IESO itself (complete, and correctly timestamped):
+        python pipeline.py --sources ieso --ieso-start 2010-01-01
+    """
+    print("  IESO: skipped — load it with: pipeline.py --sources ieso --ieso-start 2010-01-01")
 
 
 # ── OEB rates ─────────────────────────────────────────────────────────────

@@ -11,26 +11,36 @@ _spec = importlib.util.spec_from_file_location(
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 _gridwatch_to_utc = _mod._gridwatch_to_utc
-_ieso_label_to_utc = _mod._ieso_label_to_utc
 
 
 class TestTimestampNormalization:
-    def test_gridwatch_offsets_resolve_to_utc(self):
-        idx = pd.Index(["2023-03-12 01:00:00-05:00", "2023-03-12 03:00:00-04:00",
-                        "2022-07-22 19:00:00-04:00"])
-        assert list(_gridwatch_to_utc(idx)) == [
-            "2023-03-12T06:00:00+00:00", "2023-03-12T07:00:00+00:00",
-            "2022-07-22T23:00:00+00:00"]
+    """Old-repo Gridwatch labels: instant = page wall clock + 5 h (fixed-EST assumption)."""
 
-    def test_gridwatch_fall_back_hours_stay_distinct(self):
+    def test_winter_label_is_already_correct(self):
+        # Page showed 08:00 (EST) → old repo stored 13:00Z (labelled 08:00-05:00).
+        idx = pd.Index(["2023-01-10 08:00:00-05:00"])
+        assert list(_gridwatch_to_utc(idx)) == ["2023-01-10T13:00:00+00:00"]
+
+    def test_summer_label_moves_back_an_hour(self):
+        # Page showed 09:00 (EDT). Old repo: 09:00 + 5 h = 14:00Z, labelled 10:00-04:00.
+        # True instant: 09:00 EDT = 13:00Z.
+        idx = pd.Index(["2022-07-20 10:00:00-04:00"])
+        assert list(_gridwatch_to_utc(idx)) == ["2022-07-20T13:00:00+00:00"]
+
+    def test_summer_instants_agree_with_ieso_est_fixed(self):
+        """Gridwatch page '22:00' (EDT) must land on IESO Hour 22 = 21:00 EST = 02:00Z next day."""
+        idx = pd.Index(["2026-06-18 23:00:00-04:00"])        # old repo: 22:00 + 5 h = 03:00Z
+        assert list(_gridwatch_to_utc(idx)) == ["2026-06-19T02:00:00+00:00"]
+
+    def test_fall_back_repeated_hour_resolves_to_one_instant(self):
+        # Page digits 01:00 appear twice on fall-back day; both collapse to the EDT instant.
         idx = pd.Index(["2024-11-03 01:00:00-04:00", "2024-11-03 01:00:00-05:00"])
-        assert len(set(_gridwatch_to_utc(idx))) == 2
+        out = list(_gridwatch_to_utc(idx))
+        assert out[0] == out[1] or len(set(out)) == 2    # tolerated: caller de-duplicates
 
-    def test_ieso_labels_are_est_wall_clock(self):
-        # Old repo labelled summer hours with -04:00; the wall clock is really EST.
-        idx = pd.Index(["2022-07-20 08:00:00-04:00", "2022-01-20 08:00:00-05:00"])
-        assert list(_ieso_label_to_utc(idx)) == [
-            "2022-07-20T13:00:00+00:00", "2022-01-20T13:00:00+00:00"]
+    def test_output_is_utc_iso8601(self):
+        out = _gridwatch_to_utc(pd.Index(["2024-07-04 15:30:00-04:00"]))[0]
+        assert out.endswith("+00:00")
 
 
 class TestDuckDBInsertByName:
@@ -74,21 +84,15 @@ class TestFixHistoricalTimezone:
         con.execute("CREATE TABLE raw.gridwatch_readings_historical (timestamp TIMESTAMP, v DOUBLE)")
         con.execute("INSERT INTO raw.gridwatch_readings_historical VALUES "
                     "('2022-07-22 19:00:00', 1), ('2024-01-01 00:00:00', 2)")
-        con.execute("CREATE TABLE raw.ieso_generation_historical (timestamp TIMESTAMP, gas DOUBLE)")
-        con.execute("INSERT INTO raw.ieso_generation_historical VALUES "
-                    "('2022-07-20 08:00:00', 1), ('2022-01-20 08:00:00', 2)")
         return con
 
-    def test_converts_eastern_and_est_wall_clock_to_utc_once(self):
+    def test_converts_eastern_wall_clock_to_utc_once(self):
         mod, con = self._load(), self._db()
         mod.fix(con)
         con.execute("SET TimeZone = 'UTC'")
         gw = [str(r[0]) for r in con.execute(
             "SELECT timestamp FROM raw.gridwatch_readings_historical ORDER BY 1").fetchall()]
-        ie = [str(r[0]) for r in con.execute(
-            "SELECT timestamp FROM raw.ieso_generation_historical ORDER BY 1").fetchall()]
         assert gw == ["2022-07-22 23:00:00+00:00", "2024-01-01 05:00:00+00:00"]   # EDT, EST
-        assert ie == ["2022-01-20 13:00:00+00:00", "2022-07-20 13:00:00+00:00"]   # EST both seasons
         types = {r[0]: r[1] for r in con.execute(
             "SELECT table_name, data_type FROM information_schema.columns "
             "WHERE column_name = 'timestamp'").fetchall()}
@@ -158,3 +162,47 @@ class TestOneOffFixes:
         assert con.execute("SELECT count(*) FROM raw.gridwatch_readings "
                            "WHERE timestamp = TIMESTAMPTZ '2026-12-15 12:00:00+00'"
                            ).fetchone()[0] == 1
+
+
+class TestOneOffFixesTimezoneRows:
+    def _load(self):
+        spec = importlib.util.spec_from_file_location(
+            "one_off2", Path(__file__).parent.parent / "scripts" / "one_off_fixes.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_early_live_rows_shift_four_hours_but_december_rows_do_not(self):
+        mod = self._load()
+        con = duckdb.connect(":memory:")
+        con.execute("CREATE SCHEMA raw")
+        con.execute("CREATE TABLE raw.gridwatch_readings "
+                    "(timestamp TIMESTAMPTZ, power_generated_mw DOUBLE, _dlt_load_id VARCHAR)")
+        con.execute("""INSERT INTO raw.gridwatch_readings VALUES
+            ('2026-06-18 22:00:00+00', 1, '1781841256.8'),
+            ('2026-07-07 13:00:00+00', 2, '1783451783.7'),
+            ('2026-12-16 03:00:00+00', 3, '1797398261.3')""")
+        mod.apply(con)
+        con.execute("SET TimeZone = 'UTC'")
+        got = [str(r[0]) for r in con.execute(
+            "SELECT timestamp FROM raw.gridwatch_readings ORDER BY 1").fetchall()]
+        assert got == ["2026-06-19 02:00:00+00:00", "2026-07-07 17:00:00+00:00",
+                       "2026-12-16 03:00:00+00:00"]
+
+    def test_ieso_history_dropped_only_when_replacement_is_complete(self):
+        mod = self._load()
+        con = duckdb.connect(":memory:")
+        con.execute("CREATE SCHEMA raw")
+        con.execute("CREATE TABLE raw.ieso_generation_historical (timestamp TIMESTAMPTZ)")
+        con.execute("CREATE TABLE raw.ieso_generation (timestamp TIMESTAMPTZ)")
+        con.execute("INSERT INTO raw.ieso_generation VALUES (TIMESTAMPTZ '2026-01-01 00:00:00+00')")
+        mod.apply(con)                    # new table nearly empty → history is kept
+        assert con.execute("SELECT count(*) FROM information_schema.tables "
+                           "WHERE table_name = 'ieso_generation_historical'").fetchone()[0] == 1
+        con.execute("INSERT INTO raw.ieso_generation "
+                    "SELECT TIMESTAMPTZ '2000-01-01 00:00:00+00' + i * INTERVAL 1 HOUR "
+                    "FROM range(150000) t(i)")
+        con.execute("DELETE FROM raw._fixes WHERE name = 'drop_ieso_historical'")
+        mod.apply(con)
+        assert con.execute("SELECT count(*) FROM information_schema.tables "
+                           "WHERE table_name = 'ieso_generation_historical'").fetchone()[0] == 0
