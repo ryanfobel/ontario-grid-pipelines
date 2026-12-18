@@ -39,6 +39,10 @@ SELECT * FROM ontario_grid.co2trend
     title='CO₂ Intensity (g/kWh)'
 />
 
+{#if latest[0].co2e_source === 'estimated'}
+<small>The latest CO₂ value is an estimate (Gridwatch had no reading for this hour).</small>
+{/if}
+
 <BigValue
     data={latest}
     value=hour
@@ -63,10 +67,14 @@ SELECT * FROM ontario_grid.co2trend
     data={co2trend}
     x=hour
     y=co2
+    series=source
     title='CO₂ Intensity (g CO₂e / kWh)'
     yAxisTitle='g/kWh'
     chartAreaHeight=250
 />
+
+Hours Gridwatch has no reading for are **estimated** from IESO gas-plant output, using emission
+factors fitted to Gridwatch's own published figures (typical error ≈ 0.3 g/kWh).
 
 ## Recent Generation (Last Year - Hourly)
 
@@ -90,6 +98,7 @@ This dashboard combines three authoritative Ontario electricity data sources:
 
 - **[Gridwatch.ca](https://live.gridwatch.ca/)** - Real-time CO₂ intensity monitoring
   - Calculates grid carbon intensity using IESO generation data + fuel emission factors
+  - Where it has no reading, we estimate the value the same way from IESO gas-plant output. Gridwatch does not count some newer gas plants (e.g. Napanee), so these figures follow its method and may understate physical emissions
   - Updates hourly with current grid conditions
 
 - **[Ontario Energy Board (OEB)](https://www.oeb.ca/)** - Electricity rates

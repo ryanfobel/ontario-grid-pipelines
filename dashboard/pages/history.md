@@ -54,6 +54,20 @@ Monthly average generation by fuel type over the complete historical period:
 
 Lower values indicate cleaner grid conditions. Ontario's grid is one of the cleanest in North America.
 
+Gridwatch's record starts in October 2021 and has gaps. Hours without a Gridwatch reading are
+**estimated** from IESO gas-plant output with emission factors fitted to Gridwatch's own figures
+(typical error ≈ 0.3 g/kWh), which also extends this chart back to May 2019.
+
+<BarChart
+    data={co2_history}
+    x=month
+    y=pct_hours_estimated
+    title='Share of Hours Using an Estimate (%)'
+    yAxisTitle='% of hours'
+    chartAreaHeight=180
+    yMax=100
+/>
+
 ## Annual Statistics
 
 <DataTable
@@ -110,7 +124,7 @@ Typical CO₂ intensity: 20-40 g CO₂e/kWh (vs. 400-600 g/kWh for coal-heavy gr
 ## Data Sources
 
 - **Generation Data**: [IESO Generator Output by Fuel Type](https://www.ieso.ca/Power-Data/Data-Directory)
-- **CO₂ Calculations**: [Gridwatch.ca](https://live.gridwatch.ca/) using IESO data + emission factors
+- **CO₂ Calculations**: [Gridwatch.ca](https://live.gridwatch.ca/) using IESO data + emission factors; gaps filled by an estimate from IESO gas-plant output (factors fitted to Gridwatch, which omits some newer plants such as Napanee)
 - **Coverage**: 2010-present, hourly resolution
 - **Update Frequency**: Nightly automated pipeline
 
