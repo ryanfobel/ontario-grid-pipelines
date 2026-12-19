@@ -8,6 +8,14 @@ seeds:
       squares on IESO plant output). They replicate Gridwatch's method, not physical emissions:
       plants flagged gridwatch_ignores_plant (e.g. Napanee) run but do not move Gridwatch's total.
       Refit when new gas plants appear (see the assert_gas_plants_have_factors test).
+      Provenance: Gridwatch does not publish its factors. It states they come from a 2011 Niagara
+      College study (Frommann, "Hourly Emission Factors for the Consumption of Purchased Electricity
+      within a Specific Power Market") with one factor per facility; that study predates Napanee
+      (2018), which is why Gridwatch ignores it. Our fit reproduces the same factors that an
+      unconstrained regression on Gridwatch's own plant data gives (correlation 0.999).
+      Not the CARMA database (its gas intensities run ~0.5 t/MWh). For physical, citable factors see
+      TAF's Ontario guideline (NIR-based provincial gas intensity, 446 g/kWh in 2024 incl. T&D
+      losses) and ECCC's GHGRP facility data.
     columns:
       - name: generator
         description: IESO generator name, as in the monthly generator output report.
