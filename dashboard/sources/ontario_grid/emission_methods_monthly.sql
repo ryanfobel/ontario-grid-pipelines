@@ -8,7 +8,7 @@ WITH long AS (
     INTO NAME method VALUE emissions_t
 )
 SELECT
-    DATE_TRUNC('month', hour AT TIME ZONE 'America/Toronto') AS month,
+    CAST(DATE_TRUNC('month', hour AT TIME ZONE 'America/Toronto') AS DATE) AS month,
     CASE method
         WHEN 'gridwatch_t'        THEN '1 Gridwatch (reported)'
         WHEN 'gridwatch_method_t' THEN '2 Gridwatch method, gaps filled'

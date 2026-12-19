@@ -1,5 +1,5 @@
 SELECT
-    month,
+    CAST(month AS DATE) AS month,
     ROUND(AVG(nuclear_mw), 0) as avg_nuclear,
     ROUND(AVG(hydro_mw), 0) as avg_hydro,
     ROUND(AVG(wind_mw), 0) as avg_wind,

@@ -13,6 +13,14 @@ SELECT * FROM ontario_grid.emission_methods_annual WHERE year BETWEEN 2020 AND 2
 SELECT * FROM ontario_grid.emission_methods_monthly
 ```
 
+```sql monthly_chart
+-- month as a label: this Evidence version does not draw multi-series lines on a date axis
+-- when the series start at different dates, so use a category axis kept in time order.
+SELECT strftime(month, '%Y-%m') AS month_label, method, intensity_g_per_kwh
+FROM ontario_grid.emission_methods_monthly
+ORDER BY month, method
+```
+
 ```sql factors
 SELECT * FROM ontario_grid.emission_factors_published
 ```
@@ -32,10 +40,11 @@ ORDER BY entity, scope
 
 <BarChart
     data={annual}
-    x=year
+    x=year_label
     y=intensity_g_per_kwh
     series=method
     type=grouped
+    sort=false
     title='Average grid intensity by method (g CO₂e/kWh)'
     yAxisTitle='g CO₂e/kWh'
     chartAreaHeight=340
@@ -53,10 +62,12 @@ Intensity is emissions divided by all generation on the hours a method covers, s
 2019 (from May) and 2026 are partial years and are left out of the chart; they are in the monthly series below.
 
 <LineChart
-    data={monthly}
-    x=month
+    data={monthly_chart}
+    x=month_label
     y=intensity_g_per_kwh
     series=method
+    sort=false
+    xAxisTitle='Months, May 2019 to present (left to right)'
     title='Monthly grid intensity by method (g CO₂e/kWh)'
     yAxisTitle='g CO₂e/kWh'
     chartAreaHeight=340
@@ -156,10 +167,10 @@ Where they disagree strongly (Napanee: Gridwatch's method gives about 0), that i
 
 <DataTable data={plants} rows=15 search=true>
     <Column id=generator title='Plant (IESO unit)' />
-    <Column id=pct_of_gas_output title='% of gas output' fmt='0.0' />
-    <Column id=gridwatch_method_g_per_kwh title='Gridwatch method (g/kWh)' fmt='0' />
-    <Column id=ghgrp_measured_g_per_kwh title='Measured, GHGRP (g/kWh)' fmt='0' />
-    <Column id=ghgrp_year title='GHGRP year' fmt='0' />
+    <Column id=pct_of_gas_output title='% of gas' fmt='0.0' />
+    <Column id=gridwatch_method_g_per_kwh title='Gridwatch fit g/kWh' fmt='0' />
+    <Column id=ghgrp_measured_g_per_kwh title='GHGRP g/kWh' fmt='0' />
+    <Column id=ghgrp_year title='Year' fmt='0' />
 </DataTable>
 
 ## Download the factors

@@ -13,6 +13,7 @@ WITH long AS (
 totals AS (SELECT year_local, COUNT(*) AS n_hours FROM main_marts.fct_emissions_methods GROUP BY 1)
 SELECT
     l.year_local AS year,
+    CAST(l.year_local AS VARCHAR) AS year_label,
     CASE l.method
         WHEN 'gridwatch_t'        THEN '1 Gridwatch (reported)'
         WHEN 'gridwatch_method_t' THEN '2 Gridwatch method, gaps filled'
