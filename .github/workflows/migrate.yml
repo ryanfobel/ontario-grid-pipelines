@@ -51,6 +51,9 @@ jobs:
         run: |
           python scripts/migrate_historical.py --sources ${{ github.event.inputs.sources }}
 
+      - name: Slim database (drop unused schemas, compact)
+        run: python scripts/slim_db.py
+
       - name: Push database to data branch
         run: |
           git config user.name  "github-actions[bot]"

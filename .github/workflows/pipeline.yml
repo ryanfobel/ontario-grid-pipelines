@@ -133,6 +133,9 @@ jobs:
       - name: Run dbt tests
         run: dbt test --project-dir transform --profiles-dir transform --store-failures
 
+      - name: Slim database (drop unused schemas, compact)
+        run: python scripts/slim_db.py
+
       - name: Push database to data branch (single-commit force-push)
         run: |
           git config user.name  "github-actions[bot]"
