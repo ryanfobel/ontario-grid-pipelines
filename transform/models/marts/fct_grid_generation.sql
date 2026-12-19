@@ -10,6 +10,7 @@ select
     wind_mw,
     solar_mw,
     biofuel_mw,
+    other_mw,
     total_mw,
     -- Zero-emission sources: nuclear, hydro, wind, solar, biofuel
     round(

@@ -1,0 +1,19 @@
+fuel,ieso_fuel,scope,g_co2e_per_kwh,source_label,source_url,notes
+gas,gas,direct,370,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,Electricity Maps default emission factors; global values not specific to Ontario
+gas,gas,lifecycle,490,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+nuclear,nuclear,direct,0,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+nuclear,nuclear,lifecycle,12,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+hydro,hydro,direct,0,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+hydro,hydro,lifecycle,24,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+wind,wind,direct,0,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+wind,wind,lifecycle,11,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+solar,solar,direct,0,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+solar,solar,lifecycle,45,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+biomass,biofuel,direct,0,BEIS 2021,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,Biogenic CO2 counted as zero in the direct figure
+biomass,biofuel,lifecycle,230,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+coal,,direct,760,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,Not used: Ontario ended coal generation in 2014
+coal,,lifecycle,820,IPCC 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+oil,,direct,406,EIA 2020/BEIS 2021,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,Not used: IESO reports no oil category
+oil,,lifecycle,650,UK POST 2014,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,
+unknown,other,direct,575,assumed thermal,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,Applied to IESO's "other" category (near zero since 2019)
+unknown,other,lifecycle,700,assumed thermal,https://github.com/electricitymaps/electricitymaps-contrib/blob/master/config/defaults.yaml,

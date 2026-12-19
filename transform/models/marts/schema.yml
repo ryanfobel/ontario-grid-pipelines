@@ -27,3 +27,27 @@ models:
         data_tests:
           - accepted_values:
               values: ['gridwatch', 'estimated']
+
+  - name: fct_emissions_methods
+    description: >
+      Hourly emissions (tonnes CO2e) from each estimation method, side by side, from 2019-05 (when
+      IESO's fuel mix becomes reliable). See the dashboard's "Emission factors & methods" page.
+    columns:
+      - name: hour
+        data_tests: [not_null, unique]
+      - name: total_mw
+        data_tests: [not_null]
+      - name: ipcc_lifecycle_t
+        data_tests: [not_null]
+  - name: emission_factors_published
+    description: Every emission factor used by any method, in g CO2e/kWh with its source (the downloadable table).
+    columns:
+      - name: method
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ['gridwatch_method', 'ghgrp_measured', 'taf_single_factor', 'ipcc_2014_direct', 'ipcc_2014_lifecycle']
+      - name: g_co2e_per_kwh
+        data_tests: [not_null]
+      - name: source_url
+        data_tests: [not_null]

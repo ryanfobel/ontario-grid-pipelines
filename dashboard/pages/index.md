@@ -39,16 +39,17 @@ SELECT * FROM ontario_grid.co2trend
     title='CO₂ Intensity (g/kWh)'
 />
 
-{#if latest[0].co2e_source === 'estimated'}
-<small>The latest CO₂ value is an estimate (Gridwatch had no reading for this hour).</small>
-{/if}
 
 <BigValue
     data={latest}
     value=hour
-    fmt='mmm d, yyyy h:mm a'
+    fmt='mmm d, yyyy h:mm AM/PM'
     title='As of'
 />
+
+{#if latest[0].co2e_source === 'estimated'}
+<small>The latest CO₂ value is an estimate (Gridwatch had no reading for this hour).</small>
+{/if}
 
 ## Generation Mix (Last 30 Days)
 
@@ -75,6 +76,7 @@ SELECT * FROM ontario_grid.co2trend
 
 Hours Gridwatch has no reading for are **estimated** from IESO gas-plant output, using emission
 factors fitted to Gridwatch's own published figures (typical error ≈ 0.3 g/kWh).
+See [Emission factors & methods](/emissions) for the other estimates and their assumptions.
 
 ## Recent Generation (Last Year - Hourly)
 

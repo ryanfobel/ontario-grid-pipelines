@@ -121,8 +121,27 @@ def factors(ghgrp: pd.DataFrame, output: pd.DataFrame) -> tuple[pd.DataFrame, li
     m = ghgrp.dropna(subset=["key"]).merge(output, on=["key", "year"])
     m = m[(m["n_hours"] >= FULL_YEAR_HOURS) & (m["mwh"] >= MIN_MWH)].copy()
     m["t_per_mwh"] = m["tco2e"] / m["mwh"]
-    cols = ["key", "name", "matched_by", "year", "tco2e", "mwh", "t_per_mwh"]
+    cols = ["key", "ghgrp_id", "name", "matched_by", "year", "tco2e", "mwh", "t_per_mwh"]
     return m[cols].sort_values(["key", "year"]), unmatched
+
+
+SEED = Path(__file__).resolve().parent.parent / "transform" / "seeds" / "emission_factors_ghgrp.csv"
+
+
+def unit_seed(table: pd.DataFrame, generators: list[str]) -> pd.DataFrame:
+    """One row per (IESO generator unit, year): every unit of a facility shares its factor."""
+    units = pd.DataFrame({"generator": generators})
+    units["key"] = units["generator"].map(ieso_facility)
+    out = units.merge(table, on="key")
+    out = out.rename(columns={"key": "facility_key", "name": "ghgrp_facility_name",
+                              "tco2e": "tco2e_facility", "mwh": "mwh_facility",
+                              "t_per_mwh": "t_co2e_per_mwh"})
+    out["tco2e_facility"] = out["tco2e_facility"].round(1)
+    out["mwh_facility"] = out["mwh_facility"].round(1)
+    out["t_co2e_per_mwh"] = out["t_co2e_per_mwh"].round(4)
+    cols = ["generator", "facility_key", "ghgrp_id", "ghgrp_facility_name", "year",
+            "tco2e_facility", "mwh_facility", "t_co2e_per_mwh", "matched_by"]
+    return out[cols].sort_values(["generator", "year"]).reset_index(drop=True)
 
 
 def summarise(table: pd.DataFrame, since: int = 2020) -> pd.DataFrame:
@@ -138,10 +157,14 @@ def main() -> None:
     ap.add_argument("--db", default="ontario_grid.duckdb")
     ap.add_argument("--csv", type=Path, help="bulk GHGRP CSV (downloaded to a temp dir if omitted)")
     ap.add_argument("--out", type=Path, help="write the per-facility-year table to this CSV")
+    ap.add_argument("--write-seed", action="store_true",
+                    help=f"write the per-generator seed used by dbt ({SEED.name})")
     args = ap.parse_args()
     csv = args.csv or download(Path("/tmp/ghgrp") / "GHGRP-2004-Present.csv")
     con = duckdb.connect(args.db, read_only=True)
     table, unmatched = factors(load_ghgrp(csv), annual_output(con))
+    generators = [r[0] for r in con.execute(
+        "select distinct generator from raw.ieso_gas_output order by 1").fetchall()]
     con.close()
     pd.options.display.float_format = "{:,.3f}".format
     print(table.pivot(index="key", columns="year", values="t_per_mwh").to_string())
@@ -152,6 +175,11 @@ def main() -> None:
               *unmatched, sep="\n  ")
     if args.out:
         table.to_csv(args.out, index=False)
+    if args.write_seed:
+        seed = unit_seed(table, generators)
+        seed.to_csv(SEED, index=False)
+        print(f"\nwrote {len(seed)} rows ({seed['generator'].nunique()} units, "
+              f"{seed['year'].min()}-{seed['year'].max()}) to {SEED}")
 
 
 if __name__ == "__main__":

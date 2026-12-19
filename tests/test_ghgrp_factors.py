@@ -98,3 +98,13 @@ def test_summary_reports_year_to_year_spread(tmp_path):
                       "t_per_mwh": [0.38, 0.39, 0.38, 1.0, 2.0, 1.5]})
     s = gf.summarise(t, since=2020)
     assert s.loc["A", "spread_pct"] < 5 and s.loc["B", "spread_pct"] > 50
+
+
+def test_unit_seed_gives_every_unit_of_a_facility_its_factor():
+    table = pd.DataFrame({"key": ["NAPANEE"], "ghgrp_id": ["G12145"], "name": ["Napanee Generating Station"],
+                          "matched_by": ["name"], "year": [2024], "tco2e": [1471876.538],
+                          "mwh": [3797260.04], "t_per_mwh": [0.38760123]})
+    seed = gf.unit_seed(table, ["NAPANEE-G1", "NAPANEE-G2", "NAPANEE-G3", "PORTLANDS-G1"])
+    assert list(seed["generator"]) == ["NAPANEE-G1", "NAPANEE-G2", "NAPANEE-G3"]   # Portlands has no factor
+    assert set(seed["t_co2e_per_mwh"]) == {0.3876}
+    assert list(seed.columns)[:2] == ["generator", "facility_key"]

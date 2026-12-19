@@ -1,0 +1,13 @@
+year,g_co2e_per_kwh,basis,source_url,notes
+2015,446,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,Natural gas-fired generation emissions intensity incl. transmission and distribution losses; NIR-based
+2016,459,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2017,417,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2018,435,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2019,439,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2020,514,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2021,483,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2022,459,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2023,450,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2024,446,historical,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,
+2025,448,estimated,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,TAF estimate: average of 2023 and 2024
+2026,448,estimated,https://taf.ca/publications/ontario-electricity-emissions-factors-and-guidelines/,TAF estimate: average of 2023 and 2024

@@ -25,3 +25,37 @@ seeds:
           - not_null
   - name: gas_emission_factors_fit
     description: One row of fit quality and provenance for gas_emission_factors.
+
+  - name: emission_factors_ghgrp
+    description: >
+      Measured emission factors for Ontario gas plants: each facility's reported annual emissions
+      (ECCC Greenhouse Gas Reporting Program, tonnes CO2e, direct combustion) divided by its annual
+      output from IESO. Every unit of a facility shares its factor. Years IESO covers completely,
+      plants over 20 GWh a year. Cogeneration emissions include steam sold to a host, which overstates
+      their electricity-only intensity. Regenerate with scripts/ghgrp_factors.py --write-seed.
+    columns:
+      - name: generator
+        data_tests: [not_null]
+      - name: year
+        data_tests: [not_null]
+      - name: t_co2e_per_mwh
+        data_tests: [not_null]
+  - name: emission_factors_taf_gas
+    description: >
+      Toronto Atmospheric Fund's Ontario natural-gas-fired generation emissions intensity by year
+      (g CO2e/kWh), derived from Canada's National Inventory Report and including transmission and
+      distribution losses, so it is higher than a per-kWh-generated figure. 2025-2026 are TAF estimates.
+    columns:
+      - name: year
+        data_tests: [unique, not_null]
+  - name: emission_factors_ipcc2014
+    description: >
+      Generic direct and lifecycle emission factors (g CO2e/kWh) by fuel as used by Electricity Maps
+      (labelled IPCC 2014, BEIS 2021 for biomass direct). Global defaults, not Ontario-specific.
+    columns:
+      - name: fuel
+        data_tests: [not_null]
+      - name: scope
+        data_tests:
+          - accepted_values:
+              values: ['direct', 'lifecycle']
