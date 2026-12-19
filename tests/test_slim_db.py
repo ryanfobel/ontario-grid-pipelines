@@ -72,3 +72,27 @@ def test_works_when_file_stem_collides_with_schema_names(tmp_path):
     _make_db(db)
     slim_db.slim(str(db))
     assert ("raw", "t") in _objects(db)
+
+
+def _file_version(path) -> int:
+    """DuckDB file header: 8-byte checksum, 'DUCK', then the storage format version."""
+    import struct
+    head = Path(path).read_bytes()[:20]
+    assert head[8:12] == b"DUCK"
+    return struct.unpack("<Q", head[12:20])[0]
+
+
+def test_output_uses_an_old_storage_format_even_when_duckdb_defaults_to_newest(tmp_path):
+    """Regression: CI's DuckDB 2.x wrote a format that Evidence's DuckDB 1.4 could not read
+    ("file version 999 ... can only read versions between 64 and 67")."""
+    db = tmp_path / "pipe.duckdb"
+    con = duckdb.connect(":memory:")
+    con.execute("SET storage_compatibility_version = 'latest'")   # make 'newest' the default
+    con.execute(f"ATTACH '{db}' AS src")
+    for stmt in ("CREATE SCHEMA src.raw", "CREATE TABLE src.raw.t AS SELECT 1 AS k",
+                 "CREATE SCHEMA src.raw_staging", "CREATE TABLE src.raw_staging.t AS SELECT 1 AS k"):
+        con.execute(stmt)
+    con.close()
+    assert _file_version(db) > 67                      # the setup really is the "new" format
+    slim_db.slim(str(db))
+    assert _file_version(db) <= 67

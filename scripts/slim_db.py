@@ -19,6 +19,7 @@ import os
 import duckdb
 
 DROP_SCHEMAS = ["raw_staging", "main_dbt_test__audit"]
+STORAGE_VERSION = "v1.0.0"      # readable by every DuckDB >= 1.0 (file format version 64)
 
 
 def slim(db_path: str) -> tuple[float, float]:
@@ -41,7 +42,9 @@ def slim(db_path: str) -> tuple[float, float]:
     if os.path.exists(tmp):
         os.remove(tmp)
     con = duckdb.connect(db_path)
-    con.execute(f"ATTACH '{tmp}' AS _compacted")
+    # Pin the on-disk format: a new file otherwise gets the running DuckDB's newest storage
+    # version (DuckDB 2.x writes one that Evidence's bundled 1.4 engine cannot open).
+    con.execute(f"ATTACH '{tmp}' AS _compacted (STORAGE_VERSION '{STORAGE_VERSION}')")
     con.execute("COPY FROM DATABASE " + _db_name(con, db_path) + " TO _compacted")
     con.execute("DETACH _compacted")
     con.close()
